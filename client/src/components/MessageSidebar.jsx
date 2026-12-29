@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { jwtDecode } from 'jwt-decode';
 import axios from '../config/axios';
 import {
@@ -8,11 +8,11 @@ import {
   InputAdornment,
   IconButton,
   List,
+  ListItem,
   ListItemButton,
   ListItemAvatar,
   ListItemText,
   Avatar,
-  Divider,
   Chip,
   Button,
   Dialog,
@@ -33,7 +33,11 @@ import {
   Group,
   Close,
   Refresh,
-  Check
+  Check,
+  Call,
+  Videocam,
+  VideoCall,
+  FiberManualRecord
 } from '@mui/icons-material';
 
 function getCurrentUserId() {
@@ -50,12 +54,17 @@ function getCurrentUserId() {
 }
 
 export default function MessageSidebar({
-  conversations,
+  conversations = [],
   selectedConversation,
   onSelectConversation,
   onConversationCreated,
   loadingConversations = false,
   onRefreshConversations,
+  activeConversationCalls = [],
+  activeCallId = null,
+  onJoinCall,
+  onCallUser,
+  onStartInstantMeet,
   sx = {}
 }) {
   const currentUserId = getCurrentUserId();
@@ -63,7 +72,7 @@ export default function MessageSidebar({
   // 0 = Chats, 1 = People
   const [activeTab, setActiveTab] = useState(0);
 
-  // Search people to start a direct or self chat
+  // Search people to start a direct/self chat or call
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
@@ -81,6 +90,16 @@ export default function MessageSidebar({
   const [creatingGroup, setCreatingGroup] = useState(false);
 
   const showUserList = activeTab === 1 || searchQuery.trim().length > 0;
+
+  const activeCallsByConversation = useMemo(() => {
+    const map = new Map();
+    for (const call of activeConversationCalls || []) {
+      if (call?.conversation) {
+        map.set(String(call.conversation), call);
+      }
+    }
+    return map;
+  }, [activeConversationCalls]);
 
   // Fetch matching users when searching OR when People tab is active
   useEffect(() => {
@@ -225,6 +244,7 @@ export default function MessageSidebar({
   };
 
   const handleCloseGroupDialog = () => {
+    if (creatingGroup) return;
     setGroupDialogOpen(false);
     setGroupError('');
     setGroupUserSearch('');
@@ -248,9 +268,19 @@ export default function MessageSidebar({
       }}
     >
       {/* Header */}
-      <Box sx={{ px: 2, pt: 2, pb: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Stack direction="row" spacing={0.5} alignItems="center">
-          <Typography variant="h6" fontWeight={700}>
+      <Box
+        sx={{
+          px: 2,
+          pt: 2,
+          pb: 1,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 0.75
+        }}
+      >
+        <Stack direction="row" spacing={0.25} alignItems="center" sx={{ minWidth: 0 }}>
+          <Typography variant="h6" fontWeight={700} noWrap>
             Messages
           </Typography>
           {onRefreshConversations && (
@@ -261,17 +291,48 @@ export default function MessageSidebar({
             </Tooltip>
           )}
         </Stack>
-        <Tooltip title="Create Group">
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<GroupAdd />}
-            onClick={() => setGroupDialogOpen(true)}
-            sx={{ py: 0.6, px: 1.5, fontSize: '0.78rem' }}
-          >
-            New Group
-          </Button>
-        </Tooltip>
+
+        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+          {onStartInstantMeet && (
+            <Tooltip title="Start instant video meeting">
+              <IconButton
+                size="small"
+                color="primary"
+                onClick={onStartInstantMeet}
+                sx={{
+                  border: '1px solid',
+                  borderColor: 'divider',
+                  borderRadius: 1.5,
+                  p: 0.55
+                }}
+              >
+                <VideoCall fontSize="small" />
+              </IconButton>
+            </Tooltip>
+          )}
+          <Tooltip title="Create Group">
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={<GroupAdd sx={{ fontSize: '15px !important' }} />}
+              onClick={() => setGroupDialogOpen(true)}
+              sx={{
+                px: 1.25,
+                py: 0.5,
+                minWidth: 'auto',
+                fontSize: '0.75rem',
+                lineHeight: 1.3,
+                borderRadius: 1.5,
+                '& .MuiButton-startIcon': {
+                  mr: 0.5,
+                  ml: -0.25
+                }
+              }}
+            >
+              Group
+            </Button>
+          </Tooltip>
+        </Stack>
       </Box>
 
       {/* Search Bar */}
@@ -298,6 +359,11 @@ export default function MessageSidebar({
                 )}
               </InputAdornment>
             )
+          }}
+          sx={{
+            '& input::placeholder': { fontSize: '11px !important' },
+            '& input::-webkit-input-placeholder': { fontSize: '11px !important' },
+            '& .MuiOutlinedInput-input::placeholder': { fontSize: '11px !important' }
           }}
         />
       </Box>
@@ -349,66 +415,107 @@ export default function MessageSidebar({
               <List dense>
                 {searchResults.map((user) => {
                   const isSelfUser = String(user._id) === currentUserId;
+                  const showCallActions = Boolean(onCallUser && !isSelfUser);
+
                   return (
-                    <ListItemButton
+                    <ListItem
                       key={user._id}
-                      onClick={() => handleStartDirectChat(user)}
-                      sx={{ borderRadius: 1.5, mb: 0.5, alignItems: 'flex-start' }}
+                      disablePadding
+                      sx={{ mb: 0.5 }}
+                      secondaryAction={
+                        showCallActions ? (
+                          <Stack direction="row" spacing={0.25}>
+                            <Tooltip title={`Audio call ${user.firstName}`}>
+                              <IconButton
+                                size="small"
+                                color="success"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCallUser(user, 'audio');
+                                }}
+                              >
+                                <Call sx={{ fontSize: 16 }} />
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title={`Video call ${user.firstName}`}>
+                              <IconButton
+                                size="small"
+                                color="primary"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onCallUser(user, 'video');
+                                }}
+                              >
+                                <Videocam sx={{ fontSize: 17 }} />
+                              </IconButton>
+                            </Tooltip>
+                          </Stack>
+                        ) : null
+                      }
                     >
-                      <ListItemAvatar sx={{ mt: 0.5 }}>
-                        <Avatar
-                          sx={{
-                            bgcolor: isSelfUser ? 'info.main' : 'primary.main',
-                            width: 38,
-                            height: 38,
-                            fontSize: '0.95rem'
-                          }}
-                        >
-                          {user.firstName?.[0]?.toUpperCase() || 'U'}
-                        </Avatar>
-                      </ListItemAvatar>
-                      <ListItemText
-                        primaryTypographyProps={{ component: 'div' }}
-                        secondaryTypographyProps={{ component: 'div' }}
-                        primary={
-                          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
-                            <Typography variant="subtitle2" fontWeight={600}>
-                              {user.firstName} {user.lastName}
-                              {isSelfUser ? ' (You)' : ''}
-                            </Typography>
-                            {isSelfUser && (
-                              <Chip
-                                label="Self"
-                                size="small"
-                                color="info"
-                                variant="outlined"
-                                sx={{ height: 18, fontSize: '0.65rem' }}
-                              />
-                            )}
-                            {user.role && (
-                              <Chip
-                                label={user.role}
-                                size="small"
-                                sx={{ height: 18, fontSize: '0.65rem' }}
-                              />
-                            )}
-                          </Stack>
-                        }
-                        secondary={
-                          <Stack spacing={0.2} sx={{ mt: 0.25 }}>
-                            <Typography variant="caption" color="text.secondary" noWrap>
-                              {user.email}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              {user.facultyId || 'No ID'}
-                              {user.department?.name
-                                ? ` • ${user.department.name}${user.department.code ? ` (${user.department.code})` : ''}`
-                                : ''}
-                            </Typography>
-                          </Stack>
-                        }
-                      />
-                    </ListItemButton>
+                      <ListItemButton
+                        onClick={() => handleStartDirectChat(user)}
+                        sx={{
+                          borderRadius: 1.5,
+                          alignItems: 'flex-start',
+                          pr: showCallActions ? 8.5 : 1.5
+                        }}
+                      >
+                        <ListItemAvatar sx={{ mt: 0.5, minWidth: 48 }}>
+                          <Avatar
+                            sx={{
+                              bgcolor: isSelfUser ? 'info.main' : 'primary.main',
+                              width: 36,
+                              height: 36,
+                              fontSize: '0.9rem'
+                            }}
+                          >
+                            {user.firstName?.[0]?.toUpperCase() || 'U'}
+                          </Avatar>
+                        </ListItemAvatar>
+                        <ListItemText
+                          primaryTypographyProps={{ component: 'div' }}
+                          secondaryTypographyProps={{ component: 'div' }}
+                          primary={
+                            <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap">
+                              <Typography variant="subtitle2" fontWeight={600} noWrap>
+                                {user.firstName} {user.lastName}
+                                {isSelfUser ? ' (You)' : ''}
+                              </Typography>
+                              {isSelfUser && (
+                                <Chip
+                                  label="Self"
+                                  size="small"
+                                  color="info"
+                                  variant="outlined"
+                                  sx={{ height: 17, fontSize: '0.62rem' }}
+                                />
+                              )}
+                              {user.role && (
+                                <Chip
+                                  label={user.role}
+                                  size="small"
+                                  sx={{ height: 17, fontSize: '0.62rem' }}
+                                />
+                              )}
+                            </Stack>
+                          }
+                          secondary={
+                            <Stack spacing={0.2} sx={{ mt: 0.25 }}>
+                              <Typography variant="caption" color="text.secondary" noWrap>
+                                {user.email}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary" noWrap>
+                                {user.facultyId || 'No ID'}
+                                {user.department?.name
+                                  ? ` • ${user.department.name}${user.department.code ? ` (${user.department.code})` : ''}`
+                                  : ''}
+                              </Typography>
+                            </Stack>
+                          }
+                        />
+                      </ListItemButton>
+                    </ListItem>
                   );
                 })}
               </List>
@@ -448,53 +555,105 @@ export default function MessageSidebar({
                       ? `${conv.participants?.length || 0} members`
                       : other?.email || '';
                 const isSelected = selectedConversation?._id === conv._id;
+                const liveCall = activeCallsByConversation.get(String(conv._id)) || null;
+                const isUserInLiveCall =
+                  Boolean(liveCall && activeCallId && String(activeCallId) === String(liveCall._id));
 
                 return (
-                  <ListItemButton
+                  <ListItem
                     key={conv._id}
-                    selected={isSelected}
-                    onClick={() => onSelectConversation(conv)}
-                    sx={{ borderRadius: 1.5, mb: 0.5 }}
+                    disablePadding
+                    sx={{ mb: 0.5 }}
+                    secondaryAction={
+                      liveCall && onJoinCall ? (
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color={isUserInLiveCall ? 'info' : 'success'}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onJoinCall(liveCall);
+                          }}
+                          sx={{
+                            px: 1.1,
+                            py: 0.3,
+                            minWidth: 'auto',
+                            fontSize: '0.7rem',
+                            lineHeight: 1.25,
+                            borderRadius: 4
+                          }}
+                        >
+                          {isUserInLiveCall ? 'Return' : 'Join'}
+                        </Button>
+                      ) : null
+                    }
                   >
-                    <ListItemAvatar>
-                      <Avatar
-                        sx={{
-                          bgcolor: isSelf
-                            ? 'info.main'
-                            : conv.isGroup
-                              ? 'secondary.main'
-                              : 'primary.main'
-                        }}
-                      >
-                        {conv.isGroup ? <Group /> : baseName.charAt(0).toUpperCase()}
-                      </Avatar>
-                    </ListItemAvatar>
-                    <ListItemText
-                      primaryTypographyProps={{ component: 'div' }}
-                      secondaryTypographyProps={{ component: 'div' }}
-                      primary={
-                        <Stack direction="row" spacing={0.75} alignItems="center">
-                          <Typography variant="subtitle2" fontWeight={600} noWrap>
-                            {title}
+                    <ListItemButton
+                      selected={isSelected}
+                      onClick={() => onSelectConversation(conv)}
+                      sx={{
+                        borderRadius: 1.5,
+                        pr: liveCall && onJoinCall ? 9 : 1.5
+                      }}
+                    >
+                      <ListItemAvatar>
+                        <Avatar
+                          sx={{
+                            bgcolor: isSelf
+                              ? 'info.main'
+                              : conv.isGroup
+                                ? 'secondary.main'
+                                : 'primary.main'
+                          }}
+                        >
+                          {conv.isGroup ? <Group /> : baseName.charAt(0).toUpperCase()}
+                        </Avatar>
+                      </ListItemAvatar>
+                      <ListItemText
+                        primaryTypographyProps={{ component: 'div' }}
+                        secondaryTypographyProps={{ component: 'div' }}
+                        primary={
+                          <Stack direction="row" spacing={0.6} alignItems="center">
+                            <Typography variant="subtitle2" fontWeight={600} noWrap>
+                              {title}
+                            </Typography>
+                            {isSelf && (
+                              <Chip
+                                label="Self"
+                                size="small"
+                                color="info"
+                                variant="outlined"
+                                sx={{ height: 18, fontSize: '0.62rem', flexShrink: 0 }}
+                              />
+                            )}
+                            {liveCall && (
+                              <Chip
+                                icon={
+                                  <FiberManualRecord
+                                    sx={{
+                                      fontSize: '8px !important',
+                                      color: 'success.main',
+                                      animation: 'sidebarCallPulse 1.4s infinite'
+                                    }}
+                                  />
+                                }
+                                label={liveCall.joinedCount > 0 ? `Live ${liveCall.joinedCount}` : 'Live'}
+                                size="small"
+                                color="success"
+                                variant="outlined"
+                                sx={{ height: 18, fontSize: '0.62rem', flexShrink: 0 }}
+                              />
+                            )}
+                          </Stack>
+                        }
+                        secondary={
+                          <Typography variant="caption" color="text.secondary" noWrap display="block">
+                            {subtitle}
                           </Typography>
-                          {isSelf && (
-                            <Chip
-                              label="Self"
-                              size="small"
-                              color="info"
-                              variant="outlined"
-                              sx={{ height: 18, fontSize: '0.65rem', flexShrink: 0 }}
-                            />
-                          )}
-                        </Stack>
-                      }
-                      secondary={
-                        <Typography variant="caption" color="text.secondary" noWrap display="block">
-                          {subtitle}
-                        </Typography>
-                      }
-                    />
-                  </ListItemButton>
+                        }
+                      />
+                    </ListItemButton>
+                  </ListItem>
                 );
               })
             )}
@@ -523,12 +682,17 @@ export default function MessageSidebar({
           <TextField
             fullWidth
             size="small"
-            label="Search members (name, email, faculty ID, department)"
+            placeholder="Search members (name, email, faculty ID, department)..."
             value={groupUserSearch}
             onChange={(e) => setGroupUserSearch(e.target.value)}
-            sx={{ mb: 1.5 }}
             InputProps={{
               endAdornment: groupSearching ? <CircularProgress size={16} /> : null
+            }}
+            sx={{
+              mb: 1.5,
+              '& input::placeholder': { fontSize: '11px !important' },
+              '& input::-webkit-input-placeholder': { fontSize: '11px !important' },
+              '& .MuiOutlinedInput-input::placeholder': { fontSize: '11px !important' }
             }}
           />
 
@@ -603,6 +767,15 @@ export default function MessageSidebar({
           </Button>
         </DialogActions>
       </Dialog>
+
+      <style>
+        {`
+          @keyframes sidebarCallPulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.35; }
+          }
+        `}
+      </style>
     </Box>
   );
 }

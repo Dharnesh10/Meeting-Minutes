@@ -14,6 +14,7 @@ const notificationRoutes = require('./routes/notifications');
 const taskRoutes = require('./routes/tasks');
 //from 2027
 const messageRoutes = require('./routes/messages');
+const callRoutes = require('./routes/calls');
 
 // ✅ UPDATED: Import unified auto-complete service
 const { startAutoCompleteMeetingService } = require('./services/autoCompleteMeeting');
@@ -41,6 +42,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/tasks', taskRoutes);
 ///from 2027
 app.use('/api/messages', messageRoutes);
+app.use('/api/calls', callRoutes);
 
 // Get current user info
 app.get('/api/me', require('./middleware/auth'), async (req, res) => {
@@ -72,8 +74,8 @@ setInterval(async () => {
       { isCurrentlyActive: true, lastHeartbeat: { $lt: staleThreshold } },
       { $set: { isCurrentlyActive: false } }
     );
-  } catch (err) { 
-    console.error('Stale cleanup error:', err); 
+  } catch (err) {
+    console.error('Stale cleanup error:', err);
   }
 }, 30000);
 

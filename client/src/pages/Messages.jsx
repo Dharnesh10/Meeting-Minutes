@@ -23,7 +23,10 @@ import {
   ListItemButton,
   Alert,
   CircularProgress,
-  Tooltip
+  Tooltip,
+  Menu,
+  MenuItem,
+  ListItemIcon
 } from '@mui/material';
 import {
   Send,
@@ -42,9 +45,19 @@ import {
   Close,
   InsertDriveFile,
   Download,
-  GraphicEq
+  GraphicEq,
+  Reply,
+  Edit,
+  AddReaction,
+  SentimentSatisfiedAlt,
+  MoreVert,
+  Call,
+  Videocam,
+  FiberManualRecord
 } from '@mui/icons-material';
 import MessageSidebar from '../components/MessageSidebar';
+import EmojiPickerPopover from '../components/EmojiPickerPopover';
+import { useCall } from '../context/CallContext';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
@@ -71,6 +84,15 @@ function formatTimer(totalSeconds = 0) {
   const mins = Math.floor(totalSeconds / 60);
   const secs = totalSeconds % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function formatMessageTime(dateValue) {
+  if (!dateValue) return '';
+  return new Date(dateValue).toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Asia/Kolkata'
+  });
 }
 
 function getSupportedAudioMimeType() {
@@ -104,6 +126,49 @@ function isDefaultAttachmentText(text, attachments) {
   );
 }
 
+function getMessagePreviewText(msg) {
+  if (!msg) return '';
+  if (msg.isDeleted) return 'Original message was deleted';
+  if (msg.callInfo?.callId) {
+    return msg.callInfo.callType === 'audio' ? '📞 Audio call' : '📹 Video call';
+  }
+  const hasAtt = Array.isArray(msg.attachments) && msg.attachments.length > 0;
+  if (hasAtt && (!msg.text || isDefaultAttachmentText(msg.text, msg.attachments))) {
+    const att = msg.attachments[0];
+    if (att.category === 'image') return `📷 ${att.originalName}`;
+    if (att.category === 'audio') return `🎤 Voice note${att.duration ? ` (${formatTimer(att.duration)})` : ''}`;
+    return `📎 ${att.originalName}`;
+  }
+  return msg.text || '';
+}
+
+function groupReactions(reactions = [], currentUserId) {
+  const map = new Map();
+  for (const r of reactions) {
+    if (!r?.emoji) continue;
+    const uid = String(r.user?._id || r.user || '');
+    if (!uid) continue;
+    const name =
+      uid === currentUserId
+        ? 'You'
+        : `${r.user?.firstName || ''} ${r.user?.lastName || ''}`.trim() || 'Someone';
+
+    if (!map.has(r.emoji)) {
+      map.set(r.emoji, {
+        emoji: r.emoji,
+        count: 0,
+        names: [],
+        reactedByMe: false
+      });
+    }
+    const entry = map.get(r.emoji);
+    entry.count += 1;
+    if (!entry.names.includes(name)) entry.names.push(name);
+    if (uid === currentUserId) entry.reactedByMe = true;
+  }
+  return Array.from(map.values());
+}
+
 function triggerBlobDownload(blobUrl, filename) {
   const link = document.createElement('a');
   link.href = blobUrl;
@@ -113,7 +178,13 @@ function triggerBlobDownload(blobUrl, filename) {
   document.body.removeChild(link);
 }
 
-function MessageAttachmentView({ attachment, isMine, onPreviewImage }) {
+function MessageAttachmentView({
+  attachment,
+  isMine,
+  deleting,
+  onPreviewImage,
+  onDeleteAttachment
+}) {
   const [blobUrl, setBlobUrl] = useState(null);
   const [loading, setLoading] = useState(
     attachment.category === 'image' || attachment.category === 'audio'
@@ -121,7 +192,6 @@ function MessageAttachmentView({ attachment, isMine, onPreviewImage }) {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
 
-  // Preload only images and voice notes; generic files download on click
   useEffect(() => {
     if (attachment.category !== 'image' && attachment.category !== 'audio') return;
 
@@ -183,13 +253,27 @@ function MessageAttachmentView({ attachment, isMine, onPreviewImage }) {
     }
     if (error || !blobUrl) {
       return (
-        <Typography variant="caption" sx={{ opacity: 0.85 }}>
-          {error || 'Image unavailable'}
-        </Typography>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Typography variant="caption" sx={{ opacity: 0.85 }}>
+            {error || 'Image unavailable'}
+          </Typography>
+          {isMine && onDeleteAttachment && (
+            <Tooltip title="Delete image">
+              <IconButton
+                size="small"
+                disabled={deleting}
+                onClick={() => onDeleteAttachment(attachment)}
+                sx={{ color: 'inherit', p: 0.25 }}
+              >
+                <Delete sx={{ fontSize: 15 }} />
+              </IconButton>
+            </Tooltip>
+          )}
+        </Stack>
       );
     }
     return (
-      <Box sx={{ mb: 0.5 }}>
+      <Box sx={{ mb: 0.25 }}>
         <Box
           component="img"
           src={blobUrl}
@@ -205,19 +289,33 @@ function MessageAttachmentView({ attachment, isMine, onPreviewImage }) {
             cursor: 'pointer'
           }}
         />
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.5 }}>
-          <Typography variant="caption" noWrap sx={{ maxWidth: 185, opacity: 0.85, fontSize: '0.68rem' }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.5, gap: 0.5 }}>
+          <Typography variant="caption" noWrap sx={{ maxWidth: 165, opacity: 0.85, fontSize: '0.68rem' }}>
             {attachment.originalName}
           </Typography>
-          <Tooltip title="Download image">
-            <IconButton
-              size="small"
-              onClick={handleDownload}
-              sx={{ color: 'inherit', p: 0.25 }}
-            >
-              <Download sx={{ fontSize: 15 }} />
-            </IconButton>
-          </Tooltip>
+          <Stack direction="row" spacing={0.25} alignItems="center">
+            <Tooltip title="Download image">
+              <IconButton size="small" onClick={handleDownload} sx={{ color: 'inherit', p: 0.25 }}>
+                <Download sx={{ fontSize: 15 }} />
+              </IconButton>
+            </Tooltip>
+            {isMine && onDeleteAttachment && (
+              <Tooltip title="Delete image">
+                <IconButton
+                  size="small"
+                  disabled={deleting}
+                  onClick={() => onDeleteAttachment(attachment)}
+                  sx={{ color: 'inherit', p: 0.25 }}
+                >
+                  {deleting ? (
+                    <CircularProgress size={13} color="inherit" />
+                  ) : (
+                    <Delete sx={{ fontSize: 15 }} />
+                  )}
+                </IconButton>
+              </Tooltip>
+            )}
+          </Stack>
         </Stack>
       </Box>
     );
@@ -225,14 +323,32 @@ function MessageAttachmentView({ attachment, isMine, onPreviewImage }) {
 
   if (attachment.category === 'audio') {
     return (
-      <Box sx={{ minWidth: { xs: 210, sm: 250 }, mb: 0.25 }}>
-        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ mb: 0.5 }}>
-          <GraphicEq sx={{ fontSize: 15, opacity: 0.85 }} />
-          <Typography variant="caption" sx={{ fontSize: '0.7rem', opacity: 0.9 }}>
-            Voice note
-            {attachment.duration ? ` • ${formatTimer(attachment.duration)}` : ''}
-            {attachment.size ? ` (${formatFileSize(attachment.size)})` : ''}
-          </Typography>
+      <Box sx={{ minWidth: { xs: 210, sm: 255 }, mb: 0.25 }}>
+        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
+          <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
+            <GraphicEq sx={{ fontSize: 15, opacity: 0.85 }} />
+            <Typography variant="caption" noWrap sx={{ fontSize: '0.7rem', opacity: 0.9 }}>
+              Voice note
+              {attachment.duration ? ` • ${formatTimer(attachment.duration)}` : ''}
+              {attachment.size ? ` (${formatFileSize(attachment.size)})` : ''}
+            </Typography>
+          </Stack>
+          {isMine && onDeleteAttachment && (
+            <Tooltip title="Delete voice note">
+              <IconButton
+                size="small"
+                disabled={deleting}
+                onClick={() => onDeleteAttachment(attachment)}
+                sx={{ color: 'inherit', p: 0.25, ml: 0.5 }}
+              >
+                {deleting ? (
+                  <CircularProgress size={13} color="inherit" />
+                ) : (
+                  <Delete sx={{ fontSize: 15 }} />
+                )}
+              </IconButton>
+            </Tooltip>
+          )}
         </Stack>
         {loading ? (
           <CircularProgress size={16} color="inherit" />
@@ -262,7 +378,7 @@ function MessageAttachmentView({ attachment, isMine, onPreviewImage }) {
         mb: 0.25,
         borderRadius: 1.5,
         cursor: 'pointer',
-        minWidth: 190,
+        minWidth: 195,
         bgcolor: isMine ? 'rgba(255,255,255,0.16)' : 'background.paper',
         border: isMine ? '1px solid rgba(255,255,255,0.28)' : '1px solid',
         borderColor: isMine ? undefined : 'divider',
@@ -280,11 +396,32 @@ function MessageAttachmentView({ attachment, isMine, onPreviewImage }) {
           {formatFileSize(attachment.size)}
         </Typography>
       </Box>
-      {downloading ? (
-        <CircularProgress size={16} color="inherit" />
-      ) : (
-        <Download fontSize="small" sx={{ flexShrink: 0 }} />
-      )}
+      <Stack direction="row" spacing={0.25} alignItems="center" sx={{ flexShrink: 0 }}>
+        {downloading ? (
+          <CircularProgress size={15} color="inherit" />
+        ) : (
+          <Download fontSize="small" />
+        )}
+        {isMine && onDeleteAttachment && (
+          <Tooltip title="Delete file">
+            <IconButton
+              size="small"
+              disabled={deleting}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteAttachment(attachment);
+              }}
+              sx={{ color: 'inherit', p: 0.25 }}
+            >
+              {deleting ? (
+                <CircularProgress size={13} color="inherit" />
+              ) : (
+                <Delete sx={{ fontSize: 16 }} />
+              )}
+            </IconButton>
+          </Tooltip>
+        )}
+      </Stack>
       {error && (
         <Typography variant="caption" color="error" sx={{ fontSize: '0.65rem' }}>
           {error}
@@ -296,6 +433,15 @@ function MessageAttachmentView({ attachment, isMine, onPreviewImage }) {
 
 export default function Messages() {
   const currentUserId = getCurrentUserId();
+  const {
+    activeCall,
+    activeConversationCalls,
+    setMinimized,
+    startingCall,
+    startCall,
+    joinCall,
+    getActiveCallForConversation
+  } = useCall();
 
   const [conversations, setConversations] = useState([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
@@ -316,6 +462,21 @@ export default function Messages() {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [voiceDraft, setVoiceDraft] = useState(null); // { file, url, duration }
 
+  // Reply / Edit / Delete / Highlight states
+  const [replyingTo, setReplyingTo] = useState(null);
+  const [editingMessage, setEditingMessage] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(null); // { type, messageId, attachmentId, label }
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState(null);
+
+  // Emoji pickers & message action menu
+  const [composerEmojiAnchor, setComposerEmojiAnchor] = useState(null);
+  const [reactionPicker, setReactionPicker] = useState({ anchorEl: null, messageId: null });
+  const [actionMenu, setActionMenu] = useState({ anchorEl: null, message: null });
+  const [hoveredMsgId, setHoveredMsgId] = useState(null);
+
   // Group management dialog
   const [manageDialogOpen, setManageDialogOpen] = useState(false);
   const [memberSearch, setMemberSearch] = useState('');
@@ -325,8 +486,15 @@ export default function Messages() {
 
   const messagesEndRef = useRef(null);
   const selectedConvIdRef = useRef(null);
+  const replyingToRef = useRef(null);
   const fileInputRef = useRef(null);
   const imageInputRef = useRef(null);
+  const messageInputRef = useRef(null);
+  const messageNodeRefs = useRef({});
+  const highlightTimerRef = useRef(null);
+  const shouldScrollBottomRef = useRef(false);
+  const prevMessageCountRef = useRef(0);
+  const prevLastMsgIdRef = useRef(null);
 
   // MediaRecorder refs
   const mediaRecorderRef = useRef(null);
@@ -342,15 +510,24 @@ export default function Messages() {
   }, [selectedConversation?._id]);
 
   useEffect(() => {
+    replyingToRef.current = replyingTo;
+  }, [replyingTo]);
+
+  useEffect(() => {
     voiceDraftUrlRef.current = voiceDraft?.url || null;
   }, [voiceDraft?.url]);
 
-  // Revoke file preview URL when changed or unmounted
   useEffect(() => {
     return () => {
       if (selectedFilePreviewUrl) URL.revokeObjectURL(selectedFilePreviewUrl);
     };
   }, [selectedFilePreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
 
   const stopMediaTracks = () => {
     if (recordingTimerRef.current) {
@@ -389,7 +566,6 @@ export default function Messages() {
     audioChunksRef.current = [];
   }, []);
 
-  // Cleanup mic/preview URLs on unmount or switching chats
   useEffect(() => {
     return () => {
       cancelActiveRecording();
@@ -443,6 +619,7 @@ export default function Messages() {
 
   useEffect(() => {
     if (!selectedConversation?._id) return;
+    shouldScrollBottomRef.current = true;
     fetchMessages(selectedConversation._id, true);
     const interval = setInterval(() => {
       fetchMessages(selectedConversation._id, false);
@@ -450,8 +627,25 @@ export default function Messages() {
     return () => clearInterval(interval);
   }, [selectedConversation?._id, fetchMessages]);
 
+  // Only scroll to bottom when opening a chat, sending a message, or receiving a new latest message
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const lastId = messages.length ? messages[messages.length - 1]._id : null;
+    const grew = messages.length > prevMessageCountRef.current;
+
+    if (
+      shouldScrollBottomRef.current ||
+      (grew && lastId && lastId !== prevLastMsgIdRef.current)
+    ) {
+      messagesEndRef.current?.scrollIntoView({
+        behavior: shouldScrollBottomRef.current ? 'auto' : 'smooth'
+      });
+      if (messages.length > 0) {
+        shouldScrollBottomRef.current = false;
+      }
+    }
+
+    prevMessageCountRef.current = messages.length;
+    prevLastMsgIdRef.current = lastId;
   }, [messages]);
 
   useEffect(() => {
@@ -496,10 +690,169 @@ export default function Messages() {
     cancelActiveRecording();
     clearVoiceDraft();
     clearSelectedFile();
+    setReplyingTo(null);
+    setEditingMessage(null);
+    setNewMessage('');
+    setReactionPicker({ anchorEl: null, messageId: null });
+    setActionMenu({ anchorEl: null, message: null });
+    setComposerEmojiAnchor(null);
+    shouldScrollBottomRef.current = true;
     if (selectedConversation?._id !== conv?._id) {
       setMessages([]);
+      prevMessageCountRef.current = 0;
+      prevLastMsgIdRef.current = null;
     }
     setSelectedConversation(conv);
+  };
+
+  const focusComposer = () => {
+    requestAnimationFrame(() => {
+      messageInputRef.current?.focus();
+    });
+  };
+
+  const handleStartReply = (msg) => {
+    setEditingMessage(null);
+    setReplyingTo(msg);
+    focusComposer();
+  };
+
+  const handleStartEdit = (msg) => {
+    if (!msg || msg.callInfo?.callId) return;
+    cancelActiveRecording();
+    clearVoiceDraft();
+    clearSelectedFile();
+    setReplyingTo(null);
+    setEditingMessage(msg);
+    const hasAtt = Array.isArray(msg.attachments) && msg.attachments.length > 0;
+    const prefill =
+      hasAtt && isDefaultAttachmentText(msg.text, msg.attachments) ? '' : msg.text || '';
+    setNewMessage(prefill);
+    focusComposer();
+  };
+
+  const handleCancelEdit = () => {
+    setEditingMessage(null);
+    setNewMessage('');
+  };
+
+  const handleJumpToMessage = (targetId) => {
+    if (!targetId) return;
+    const node = messageNodeRefs.current[targetId];
+    if (!node) return;
+    node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedMsgId(targetId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMsgId(null);
+    }, 1800);
+  };
+
+  const handleInsertEmoji = (emoji) => {
+    const input = messageInputRef.current;
+    if (!input) {
+      setNewMessage((prev) => prev + emoji);
+      return;
+    }
+    const start = input.selectionStart ?? newMessage.length;
+    const end = input.selectionEnd ?? newMessage.length;
+    const nextValue = newMessage.slice(0, start) + emoji + newMessage.slice(end);
+    setNewMessage(nextValue);
+
+    requestAnimationFrame(() => {
+      input.focus();
+      const cursorPos = start + emoji.length;
+      try {
+        input.setSelectionRange(cursorPos, cursorPos);
+      } catch {
+        // Ignore selection errors on unsupported input types
+      }
+    });
+  };
+
+  const handleToggleReaction = async (messageId, emoji) => {
+    if (!selectedConversation?._id || !messageId || !emoji) return;
+    setPageError('');
+    try {
+      const res = await axios.post(
+        `/messages/conversations/${selectedConversation._id}/messages/${messageId}/reactions`,
+        { emoji }
+      );
+      const updated = res.data;
+      if (updated?._id) {
+        setMessages((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+      }
+    } catch (err) {
+      console.error('[Messages] Reaction error:', err);
+      setPageError(err.message || 'Failed to update reaction');
+    }
+  };
+
+  const requestDeleteMessage = (msg) => {
+    if (!msg?._id) return;
+    setDeleteConfirm({
+      type: 'message',
+      messageId: msg._id,
+      label: msg.attachments?.length
+        ? 'Delete this message and its attachment?'
+        : 'Delete this message?'
+    });
+  };
+
+  const requestDeleteAttachment = (messageId, attachment) => {
+    if (!messageId || !attachment?._id) return;
+    const kind =
+      attachment.category === 'image'
+        ? 'image'
+        : attachment.category === 'audio'
+          ? 'voice note'
+          : 'file';
+    setDeleteConfirm({
+      type: 'attachment',
+      messageId,
+      attachmentId: attachment._id,
+      label: `Delete this ${kind} (${attachment.originalName})?`
+    });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirm || !selectedConversation?._id) return;
+    setDeletingBusy(true);
+    setPageError('');
+    try {
+      if (deleteConfirm.type === 'message') {
+        const res = await axios.delete(
+          `/messages/conversations/${selectedConversation._id}/messages/${deleteConfirm.messageId}`
+        );
+        const deletedId = res.data?.deletedMessageId || deleteConfirm.messageId;
+        setMessages((prev) => prev.filter((m) => m._id !== deletedId));
+        if (editingMessage?._id === deletedId) handleCancelEdit();
+        if (replyingTo?._id === deletedId) setReplyingTo(null);
+      } else {
+        setDeletingAttachmentId(deleteConfirm.attachmentId);
+        const res = await axios.delete(
+          `/messages/conversations/${selectedConversation._id}/messages/${deleteConfirm.messageId}/attachments/${deleteConfirm.attachmentId}`
+        );
+        if (res.data?.deletedMessage) {
+          const deletedId = res.data?.deletedMessageId || deleteConfirm.messageId;
+          setMessages((prev) => prev.filter((m) => m._id !== deletedId));
+          if (editingMessage?._id === deletedId) handleCancelEdit();
+          if (replyingTo?._id === deletedId) setReplyingTo(null);
+        } else if (res.data?.message?._id) {
+          const updated = res.data.message;
+          setMessages((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+        }
+      }
+      setDeleteConfirm(null);
+      fetchConversations();
+    } catch (err) {
+      console.error('[Messages] Delete error:', err);
+      setPageError(err.message || 'Failed to delete');
+      setDeleteConfirm(null);
+    } finally {
+      setDeletingBusy(false);
+      setDeletingAttachmentId(null);
+    }
   };
 
   const handleFilePicked = (e) => {
@@ -513,6 +866,7 @@ export default function Messages() {
     }
 
     setPageError('');
+    setEditingMessage(null);
     clearVoiceDraft();
     setSelectedFile(file);
 
@@ -522,11 +876,18 @@ export default function Messages() {
     } else {
       setSelectedFilePreviewUrl(null);
     }
+    focusComposer();
   };
 
   const uploadAttachment = async (
     file,
-    { caption = '', isVoiceNote = false, duration = 0, convId = selectedConvIdRef.current } = {}
+    {
+      caption = '',
+      isVoiceNote = false,
+      duration = 0,
+      replyToId = '',
+      convId = selectedConvIdRef.current
+    } = {}
   ) => {
     if (!convId || !file) return false;
 
@@ -542,8 +903,8 @@ export default function Messages() {
     if (caption.trim()) formData.append('caption', caption.trim());
     if (isVoiceNote) formData.append('isVoiceNote', 'true');
     if (duration > 0) formData.append('duration', String(duration));
+    if (replyToId) formData.append('replyTo', replyToId);
 
-    // Normalize baseURL so a trailing slash in VITE_API_URL never creates "/api//messages/..."
     const baseUrl = API_CONFIG.baseURL.replace(/\/+$/, '');
     const uploadUrl = `${baseUrl}/messages/conversations/${convId}/messages/attachment`;
 
@@ -568,6 +929,7 @@ export default function Messages() {
       }
 
       if (selectedConvIdRef.current === convId) {
+        shouldScrollBottomRef.current = true;
         setMessages((prev) =>
           prev.some((m) => m._id === data._id) ? prev : [...prev, data]
         );
@@ -590,6 +952,7 @@ export default function Messages() {
     }
 
     setPageError('');
+    setEditingMessage(null);
     clearSelectedFile();
     clearVoiceDraft();
 
@@ -636,7 +999,10 @@ export default function Messages() {
         const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: finalMime });
 
         if (action === 'send') {
-          uploadAttachment(file, { isVoiceNote: true, duration });
+          const replyId = replyingToRef.current?._id || '';
+          uploadAttachment(file, { isVoiceNote: true, duration, replyToId: replyId }).then((ok) => {
+            if (ok) setReplyingTo(null);
+          });
         } else {
           const url = URL.createObjectURL(blob);
           setVoiceDraft({ file, url, duration });
@@ -666,34 +1032,82 @@ export default function Messages() {
 
   const handleSendVoiceDraft = async () => {
     if (!voiceDraft) return;
+    const replyId = replyingTo?._id || '';
     const ok = await uploadAttachment(voiceDraft.file, {
       isVoiceNote: true,
-      duration: voiceDraft.duration
+      duration: voiceDraft.duration,
+      replyToId: replyId
     });
-    if (ok) clearVoiceDraft();
+    if (ok) {
+      clearVoiceDraft();
+      setReplyingTo(null);
+    }
   };
 
   const handleSendMessage = async () => {
-    if (!selectedConversation || uploading) return;
+    if (!selectedConversation || uploading || savingEdit) return;
 
-    if (selectedFile) {
-      const ok = await uploadAttachment(selectedFile, { caption: newMessage });
-      if (ok) {
-        clearSelectedFile();
+    // Save edit mode
+    if (editingMessage) {
+      const hasAtt = Array.isArray(editingMessage.attachments) && editingMessage.attachments.length > 0;
+      if (!newMessage.trim() && !hasAtt) {
+        setPageError('Message text cannot be empty');
+        return;
+      }
+      setSavingEdit(true);
+      setPageError('');
+      try {
+        const res = await axios.put(
+          `/messages/conversations/${selectedConversation._id}/messages/${editingMessage._id}`,
+          { text: newMessage }
+        );
+        const updated = res.data;
+        if (updated?._id) {
+          setMessages((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+        }
+        setEditingMessage(null);
         setNewMessage('');
+        fetchConversations();
+      } catch (err) {
+        console.error('[Messages] Edit error:', err);
+        setPageError(err.message || 'Failed to edit message');
+      } finally {
+        setSavingEdit(false);
       }
       return;
     }
 
+    // Send attached file / image
+    if (selectedFile) {
+      const ok = await uploadAttachment(selectedFile, {
+        caption: newMessage,
+        replyToId: replyingTo?._id || ''
+      });
+      if (ok) {
+        clearSelectedFile();
+        setNewMessage('');
+        setReplyingTo(null);
+      }
+      return;
+    }
+
+    // Send plain text (with optional reply)
     if (!newMessage.trim()) return;
     setPageError('');
     try {
+      const payload = { text: newMessage };
+      if (replyingTo?._id) payload.replyTo = replyingTo._id;
+
       const res = await axios.post(
         `/messages/conversations/${selectedConversation._id}/messages`,
-        { text: newMessage }
+        payload
       );
-      setMessages((prev) => [...prev, { ...res.data, attachments: res.data.attachments || [] }]);
+      shouldScrollBottomRef.current = true;
+      setMessages((prev) =>
+        prev.some((m) => m._id === res.data._id) ? prev : [...prev, res.data]
+      );
       setNewMessage('');
+      setReplyingTo(null);
       fetchConversations();
     } catch (err) {
       console.error('[Messages] Send message error:', err);
@@ -701,6 +1115,75 @@ export default function Messages() {
     }
   };
 
+  // Call handlers
+  const handleStartConversationCall = async (callType) => {
+    if (!selectedConversation || startingCall) return;
+    try {
+      await startCall({
+        conversationId: selectedConversation._id,
+        callType,
+        title: selectedConversation.isGroup
+          ? selectedConversation.name
+          : isSelfConversation
+            ? 'Personal Meeting Room'
+            : `${otherUser?.firstName || ''} ${otherUser?.lastName || ''}`.trim()
+      });
+      fetchMessages(selectedConversation._id, false);
+      fetchConversations();
+    } catch {
+      // Error toast is handled by CallContext
+    }
+  };
+
+  const handleJoinExistingCall = async (callId, callType = 'video') => {
+    if (!callId) return;
+    if (activeCall?._id && String(activeCall._id) === String(callId)) {
+      setMinimized(false);
+      return;
+    }
+    await joinCall(callId, { videoMuted: callType === 'audio' });
+  };
+
+  const handleSidebarJoinCall = (liveCall) => {
+    if (!liveCall?._id) return;
+    const conv = conversations.find((c) => String(c._id) === String(liveCall.conversation));
+    if (conv) handleSelectConversation(conv);
+    handleJoinExistingCall(liveCall._id, liveCall.callType);
+  };
+
+  const handleCallUserFromSidebar = async (user, callType) => {
+    try {
+      const res = await axios.post('/messages/conversations/direct', {
+        userId: user._id,
+        email: user.email
+      });
+      const conv = res.data;
+      handleSelectConversation(conv);
+      await startCall({
+        conversationId: conv._id,
+        callType,
+        title: `${user.firstName || ''} ${user.lastName || ''}`.trim()
+      });
+      fetchConversations();
+      fetchMessages(conv._id, false);
+    } catch (err) {
+      console.error('[Messages] Direct call from sidebar error:', err);
+      setPageError(err.message || 'Failed to start call');
+    }
+  };
+
+  const handleStartInstantMeet = async () => {
+    try {
+      await startCall({
+        callType: 'video',
+        title: 'Instant Meeting'
+      });
+    } catch {
+      // Handled by CallContext
+    }
+  };
+
+  // Group management handlers
   const handleAddMember = async (user) => {
     setGroupActionError('');
     try {
@@ -767,6 +1250,24 @@ export default function Messages() {
     selectedConversation?.isGroup &&
     String(selectedConversation.admin?._id || selectedConversation.admin || '') === currentUserId;
 
+  const conversationLiveCall = selectedConversation
+    ? getActiveCallForConversation(selectedConversation._id)
+    : null;
+  const isInConversationLiveCall = Boolean(
+    conversationLiveCall &&
+      activeCall?._id &&
+      String(activeCall._id) === String(conversationLiveCall._id)
+  );
+
+  const reactionTargetMsg = reactionPicker.messageId
+    ? messages.find((m) => m._id === reactionPicker.messageId)
+    : null;
+  const activeReactionEmojis = reactionTargetMsg
+    ? (reactionTargetMsg.reactions || [])
+        .filter((r) => String(r.user?._id || r.user || '') === currentUserId)
+        .map((r) => r.emoji)
+    : [];
+
   return (
     <Paper
       variant="outlined"
@@ -778,19 +1279,8 @@ export default function Messages() {
       }}
     >
       {/* Hidden File & Image Inputs */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        hidden
-        onChange={handleFilePicked}
-      />
-      <input
-        ref={imageInputRef}
-        type="file"
-        accept="image/*"
-        hidden
-        onChange={handleFilePicked}
-      />
+      <input ref={fileInputRef} type="file" hidden onChange={handleFilePicked} />
+      <input ref={imageInputRef} type="file" accept="image/*" hidden onChange={handleFilePicked} />
 
       {/* Separate Message Sidebar */}
       <MessageSidebar
@@ -803,6 +1293,11 @@ export default function Messages() {
         }}
         loadingConversations={loadingConversations}
         onRefreshConversations={fetchConversations}
+        activeConversationCalls={activeConversationCalls}
+        activeCallId={activeCall?._id || null}
+        onJoinCall={handleSidebarJoinCall}
+        onCallUser={handleCallUserFromSidebar}
+        onStartInstantMeet={handleStartInstantMeet}
         sx={{
           display: {
             xs: selectedConversation ? 'none' : 'flex',
@@ -826,7 +1321,7 @@ export default function Messages() {
         {!selectedConversation ? (
           <Box sx={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', p: 3 }}>
             <Typography color="text.secondary" textAlign="center">
-              Select a chat, message yourself (You), or open the People tab to start a conversation.
+              Select a chat, message yourself (You), or open the People tab to start a conversation or call.
             </Typography>
           </Box>
         ) : (
@@ -889,34 +1384,120 @@ export default function Messages() {
                 </Box>
               </Stack>
 
-              {selectedConversation.isGroup && (
+              <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+                {!isSelfConversation && (
+                  <Tooltip title="Start audio call">
+                    <span>
+                      <IconButton
+                        size="small"
+                        color="success"
+                        disabled={startingCall}
+                        onClick={() => handleStartConversationCall('audio')}
+                        sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
+                      >
+                        <Call fontSize="small" />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                )}
+
+                <Tooltip title={isSelfConversation ? 'Start personal meeting room' : 'Start video call'}>
+                  <span>
+                    <IconButton
+                      size="small"
+                      color="primary"
+                      disabled={startingCall}
+                      onClick={() => handleStartConversationCall('video')}
+                      sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
+                    >
+                      <Videocam fontSize="small" />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+
+                {selectedConversation.isGroup && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<Settings sx={{ fontSize: '15px !important' }} />}
+                    onClick={() => {
+                      setGroupActionError('');
+                      setMemberSearch('');
+                      setManageDialogOpen(true);
+                    }}
+                    sx={{
+                      flexShrink: 0,
+                      ml: 0.25,
+                      px: 1.25,
+                      py: 0.4,
+                      minWidth: 'auto',
+                      fontSize: '0.75rem',
+                      lineHeight: 1.3,
+                      borderRadius: 1.5,
+                      '& .MuiButton-startIcon': {
+                        mr: 0.5,
+                        ml: -0.25
+                      }
+                    }}
+                  >
+                    Settings
+                  </Button>
+                )}
+              </Stack>
+            </Box>
+
+            {/* Ongoing Live Call Banner */}
+            {conversationLiveCall && (
+              <Box
+                sx={{
+                  px: 2,
+                  py: 0.9,
+                  bgcolor: 'rgba(76, 175, 80, 0.12)',
+                  borderBottom: '1px solid',
+                  borderColor: 'divider',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 1
+                }}
+              >
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                  <FiberManualRecord
+                    sx={{
+                      fontSize: 10,
+                      color: 'success.main',
+                      animation: 'voicePulse 1.3s infinite',
+                      flexShrink: 0
+                    }}
+                  />
+                  <Typography variant="caption" fontWeight={600} noWrap>
+                    Ongoing {conversationLiveCall.callType === 'audio' ? 'audio' : 'video'} call
+                    {conversationLiveCall.joinedCount > 0
+                      ? ` • ${conversationLiveCall.joinedCount} joined`
+                      : ' • Ringing...'}
+                  </Typography>
+                </Stack>
                 <Button
                   size="small"
-                  variant="outlined"
-                  startIcon={<Settings sx={{ fontSize: '15px !important' }} />}
-                  onClick={() => {
-                    setGroupActionError('');
-                    setMemberSearch('');
-                    setManageDialogOpen(true);
-                  }}
+                  variant="contained"
+                  color={isInConversationLiveCall ? 'info' : 'success'}
+                  onClick={() =>
+                    handleJoinExistingCall(conversationLiveCall._id, conversationLiveCall.callType)
+                  }
                   sx={{
-                    flexShrink: 0,
-                    px: 1.25,
-                    py: 0.4,
+                    px: 1.5,
+                    py: 0.35,
                     minWidth: 'auto',
-                    fontSize: '0.75rem',
-                    lineHeight: 1.3,
-                    borderRadius: 1.5,
-                    '& .MuiButton-startIcon': {
-                      mr: 0.5,
-                      ml: -0.25
-                    }
+                    fontSize: '0.72rem',
+                    lineHeight: 1.2,
+                    borderRadius: 4,
+                    flexShrink: 0
                   }}
                 >
-                  Settings
+                  {isInConversationLiveCall ? 'Return' : 'Join'}
                 </Button>
-              )}
-            </Box>
+              </Box>
+            )}
 
             {pageError && (
               <Alert severity="error" sx={{ m: 1.5 }} onClose={() => setPageError('')}>
@@ -929,7 +1510,8 @@ export default function Messages() {
               sx={{
                 flex: 1,
                 overflowY: 'auto',
-                p: 2.5,
+                px: { xs: 1.5, sm: 2.5 },
+                py: 2,
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 1.25
@@ -942,72 +1524,370 @@ export default function Messages() {
               ) : messages.length === 0 ? (
                 <Typography variant="body2" color="text.secondary" sx={{ m: 'auto', textAlign: 'center' }}>
                   {isSelfConversation
-                    ? 'Send notes, files, images, or voice memos to yourself.'
-                    : 'No messages yet. Say hello!'}
+                    ? 'Send notes, files, images, emojis, or voice memos to yourself.'
+                    : 'No messages yet. Say hello or start a call!'}
                 </Typography>
               ) : (
                 messages.map((msg) => {
                   const isMine = String(msg.sender?._id || msg.sender) === currentUserId;
                   const attachments = msg.attachments || [];
+                  const isCallMessage = Boolean(msg.callInfo?.callId);
+                  const isCallLive =
+                    isCallMessage &&
+                    (msg.callInfo.status === 'ringing' || msg.callInfo.status === 'active');
+                  const isUserInThisCall =
+                    isCallMessage &&
+                    activeCall?._id &&
+                    String(activeCall._id) === String(msg.callInfo.callId);
                   const showText =
-                    msg.text && !isDefaultAttachmentText(msg.text, attachments);
+                    !isCallMessage &&
+                    msg.text &&
+                    !isDefaultAttachmentText(msg.text, attachments);
+                  const groupedReactions = groupReactions(msg.reactions, currentUserId);
+                  const isHighlighted = highlightedMsgId === msg._id;
+                  const isHovered = hoveredMsgId === msg._id;
+                  const isActionOpen = actionMenu.message?._id === msg._id;
+                  const isReactOpen = reactionPicker.messageId === msg._id;
 
                   return (
                     <Box
                       key={msg._id}
+                      ref={(el) => {
+                        if (el) messageNodeRefs.current[msg._id] = el;
+                        else delete messageNodeRefs.current[msg._id];
+                      }}
+                      onMouseEnter={() => setHoveredMsgId(msg._id)}
+                      onMouseLeave={() => setHoveredMsgId(null)}
                       sx={{
-                        alignSelf: isMine ? 'flex-end' : 'flex-start',
-                        maxWidth: '72%'
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: isMine ? 'flex-end' : 'flex-start',
+                        borderRadius: 2,
+                        px: 0.5,
+                        py: 0.25,
+                        bgcolor: isHighlighted ? 'rgba(102, 126, 234, 0.16)' : 'transparent',
+                        transition: 'background-color 0.45s ease'
                       }}
                     >
                       {!isMine && selectedConversation.isGroup && (
-                        <Typography variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                        <Typography variant="caption" color="text.secondary" sx={{ ml: 1, mb: 0.25 }}>
                           {msg.sender?.firstName} {msg.sender?.lastName}
                         </Typography>
                       )}
-                      <Paper
-                        elevation={0}
+
+                      <Box
                         sx={{
-                          px: 1.75,
-                          py: 1,
-                          borderRadius: 2,
-                          bgcolor: isMine ? 'primary.main' : 'action.hover',
-                          color: isMine ? 'white' : 'text.primary'
+                          display: 'flex',
+                          alignItems: 'center',
+                          flexDirection: isMine ? 'row-reverse' : 'row',
+                          gap: 0.5,
+                          maxWidth: '100%'
                         }}
                       >
-                        {attachments.length > 0 && (
-                          <Stack spacing={0.75} sx={{ mb: showText ? 0.75 : 0 }}>
-                            {attachments.map((att) => (
-                              <MessageAttachmentView
-                                key={att._id}
-                                attachment={att}
-                                isMine={isMine}
-                                onPreviewImage={setPreviewImage}
-                              />
-                            ))}
-                          </Stack>
-                        )}
-                        {showText && (
-                          <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                            {msg.text}
-                          </Typography>
-                        )}
-                        <Typography
-                          variant="caption"
+                        {/* Message Bubble */}
+                        <Paper
+                          elevation={0}
                           sx={{
-                            display: 'block',
-                            textAlign: 'right',
-                            opacity: 0.75,
-                            fontSize: '0.68rem',
-                            mt: 0.25
+                            px: 1.5,
+                            py: 0.9,
+                            borderRadius: 2,
+                            maxWidth: { xs: '78vw', sm: '62%' },
+                            minWidth: isCallMessage ? 230 : 'auto',
+                            bgcolor: isMine ? 'primary.main' : 'action.hover',
+                            color: isMine ? 'white' : 'text.primary'
                           }}
                         >
-                          {new Date(msg.createdAt).toLocaleTimeString('en-IN', {
-                            hour: '2-digit',
-                            minute: '2-digit'
-                          })}
-                        </Typography>
-                      </Paper>
+                          {/* Quoted Reply Block */}
+                          {msg.replyTo && (
+                            <Box
+                              onClick={() =>
+                                !msg.replyTo.isDeleted &&
+                                msg.replyTo._id &&
+                                handleJumpToMessage(msg.replyTo._id)
+                              }
+                              sx={{
+                                mb: 0.75,
+                                px: 1,
+                                py: 0.5,
+                                borderRadius: 1,
+                                borderLeft: '3px solid',
+                                borderColor: isMine ? 'rgba(255,255,255,0.75)' : 'primary.main',
+                                bgcolor: isMine ? 'rgba(0,0,0,0.16)' : 'background.paper',
+                                cursor: !msg.replyTo.isDeleted && msg.replyTo._id ? 'pointer' : 'default'
+                              }}
+                            >
+                              {!msg.replyTo.isDeleted && (
+                                <Typography
+                                  variant="caption"
+                                  fontWeight={700}
+                                  display="block"
+                                  sx={{
+                                    fontSize: '0.68rem',
+                                    color: isMine ? 'rgba(255,255,255,0.92)' : 'primary.main'
+                                  }}
+                                >
+                                  {String(msg.replyTo.sender?._id || msg.replyTo.sender || '') ===
+                                  currentUserId
+                                    ? 'You'
+                                    : `${msg.replyTo.sender?.firstName || ''} ${msg.replyTo.sender?.lastName || ''}`.trim() ||
+                                      'User'}
+                                </Typography>
+                              )}
+                              <Typography
+                                variant="caption"
+                                noWrap
+                                display="block"
+                                sx={{
+                                  fontSize: '0.72rem',
+                                  opacity: 0.85,
+                                  fontStyle: msg.replyTo.isDeleted ? 'italic' : 'normal',
+                                  maxWidth: 260
+                                }}
+                              >
+                                {getMessagePreviewText(msg.replyTo)}
+                              </Typography>
+                            </Box>
+                          )}
+
+                          {/* Call Card */}
+                          {isCallMessage ? (
+                            <Stack spacing={1}>
+                              <Stack direction="row" spacing={1.25} alignItems="center">
+                                <Avatar
+                                  sx={{
+                                    width: 36,
+                                    height: 36,
+                                    bgcolor: isMine
+                                      ? 'rgba(255,255,255,0.2)'
+                                      : isCallLive
+                                        ? 'success.main'
+                                        : 'action.selected',
+                                    color: isMine ? 'white' : isCallLive ? 'white' : 'text.primary'
+                                  }}
+                                >
+                                  {msg.callInfo.callType === 'audio' ? (
+                                    <Call fontSize="small" />
+                                  ) : (
+                                    <Videocam fontSize="small" />
+                                  )}
+                                </Avatar>
+                                <Box sx={{ minWidth: 0, flex: 1 }}>
+                                  <Typography variant="body2" fontWeight={700} noWrap>
+                                    {msg.callInfo.title ||
+                                      (msg.callInfo.callType === 'audio'
+                                        ? 'Audio call'
+                                        : 'Video call')}
+                                  </Typography>
+                                  <Typography
+                                    variant="caption"
+                                    sx={{ opacity: 0.85, display: 'block', fontSize: '0.7rem' }}
+                                  >
+                                    {isCallLive
+                                      ? msg.callInfo.joinedCount > 0
+                                        ? `Live • ${msg.callInfo.joinedCount} in call`
+                                        : 'Ringing...'
+                                      : 'Call ended'}
+                                  </Typography>
+                                </Box>
+                              </Stack>
+
+                              {isCallLive ? (
+                                <Button
+                                  size="small"
+                                  variant="contained"
+                                  color={isUserInThisCall ? 'info' : 'success'}
+                                  onClick={() =>
+                                    handleJoinExistingCall(
+                                      msg.callInfo.callId,
+                                      msg.callInfo.callType
+                                    )
+                                  }
+                                  sx={{
+                                    py: 0.45,
+                                    px: 1.5,
+                                    fontSize: '0.75rem',
+                                    borderRadius: 2
+                                  }}
+                                >
+                                  {isUserInThisCall ? 'Return to call' : 'Join call'}
+                                </Button>
+                              ) : (
+                                <Chip
+                                  label="Ended"
+                                  size="small"
+                                  sx={{
+                                    alignSelf: 'flex-start',
+                                    height: 20,
+                                    fontSize: '0.68rem',
+                                    bgcolor: isMine ? 'rgba(255,255,255,0.2)' : 'action.selected',
+                                    color: 'inherit'
+                                  }}
+                                />
+                              )}
+                            </Stack>
+                          ) : (
+                            <>
+                              {/* Attachments */}
+                              {attachments.length > 0 && (
+                                <Stack spacing={0.75} sx={{ mb: showText ? 0.75 : 0 }}>
+                                  {attachments.map((att) => (
+                                    <MessageAttachmentView
+                                      key={att._id}
+                                      attachment={att}
+                                      isMine={isMine}
+                                      deleting={deletingAttachmentId === att._id}
+                                      onPreviewImage={setPreviewImage}
+                                      onDeleteAttachment={(targetAtt) =>
+                                        requestDeleteAttachment(msg._id, targetAtt)
+                                      }
+                                    />
+                                  ))}
+                                </Stack>
+                              )}
+
+                              {/* Text Content */}
+                              {showText && (
+                                <Typography
+                                  variant="body2"
+                                  sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+                                >
+                                  {msg.text}
+                                </Typography>
+                              )}
+                            </>
+                          )}
+
+                          {/* Timestamp + Edited marker */}
+                          <Typography
+                            variant="caption"
+                            sx={{
+                              display: 'block',
+                              textAlign: 'right',
+                              opacity: 0.75,
+                              fontSize: '0.66rem',
+                              mt: 0.3
+                            }}
+                          >
+                            {msg.editedAt ? '(edited) ' : ''}
+                            {formatMessageTime(msg.createdAt)}
+                          </Typography>
+                        </Paper>
+
+                        {/* Hover Quick Actions + Touch-Friendly More Menu */}
+                        <Stack
+                          direction="row"
+                          spacing={0.15}
+                          alignItems="center"
+                          sx={{
+                            flexShrink: 0,
+                            opacity: isHovered || isActionOpen || isReactOpen ? 1 : 0.45,
+                            transition: 'opacity 0.15s ease'
+                          }}
+                        >
+                          <Box
+                            sx={{
+                              display: {
+                                xs: 'none',
+                                sm: isHovered || isReactOpen ? 'flex' : 'none'
+                              },
+                              alignItems: 'center'
+                            }}
+                          >
+                            <Tooltip title="React">
+                              <IconButton
+                                size="small"
+                                sx={{ p: 0.4 }}
+                                onClick={(e) =>
+                                  setReactionPicker({
+                                    anchorEl: e.currentTarget,
+                                    messageId: msg._id
+                                  })
+                                }
+                              >
+                                <AddReaction sx={{ fontSize: 16 }} />
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title="Reply">
+                              <IconButton
+                                size="small"
+                                sx={{ p: 0.4 }}
+                                onClick={() => handleStartReply(msg)}
+                              >
+                                <Reply sx={{ fontSize: 16 }} />
+                              </IconButton>
+                            </Tooltip>
+                            {isMine && !isCallMessage && (
+                              <Tooltip title="Edit">
+                                <IconButton
+                                  size="small"
+                                  sx={{ p: 0.4 }}
+                                  onClick={() => handleStartEdit(msg)}
+                                >
+                                  <Edit sx={{ fontSize: 15 }} />
+                                </IconButton>
+                              </Tooltip>
+                            )}
+                            {isMine && (
+                              <Tooltip title="Delete">
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  sx={{ p: 0.4 }}
+                                  onClick={() => requestDeleteMessage(msg)}
+                                >
+                                  <Delete sx={{ fontSize: 15 }} />
+                                </IconButton>
+                              </Tooltip>
+                            )}
+                          </Box>
+
+                          <Tooltip title="More">
+                            <IconButton
+                              size="small"
+                              sx={{ p: 0.35 }}
+                              onClick={(e) =>
+                                setActionMenu({ anchorEl: e.currentTarget, message: msg })
+                              }
+                            >
+                              <MoreVert sx={{ fontSize: 16 }} />
+                            </IconButton>
+                          </Tooltip>
+                        </Stack>
+                      </Box>
+
+                      {/* Grouped Emoji Reactions */}
+                      {groupedReactions.length > 0 && (
+                        <Stack
+                          direction="row"
+                          spacing={0.5}
+                          flexWrap="wrap"
+                          useFlexGap
+                          sx={{
+                            mt: 0.4,
+                            mx: 0.5,
+                            justifyContent: isMine ? 'flex-end' : 'flex-start'
+                          }}
+                        >
+                          {groupedReactions.map((entry) => (
+                            <Tooltip key={entry.emoji} title={entry.names.join(', ')}>
+                              <Chip
+                                size="small"
+                                clickable
+                                onClick={() => handleToggleReaction(msg._id, entry.emoji)}
+                                label={`${entry.emoji} ${entry.count}`}
+                                variant={entry.reactedByMe ? 'filled' : 'outlined'}
+                                color={entry.reactedByMe ? 'primary' : 'default'}
+                                sx={{
+                                  height: 22,
+                                  fontSize: '0.72rem',
+                                  borderRadius: 3,
+                                  '& .MuiChip-label': { px: 0.9 }
+                                }}
+                              />
+                            </Tooltip>
+                          ))}
+                        </Stack>
+                      )}
                     </Box>
                   );
                 })
@@ -1015,8 +1895,72 @@ export default function Messages() {
               <div ref={messagesEndRef} />
             </Box>
 
+            {/* Editing Banner */}
+            {editingMessage && (
+              <Box
+                sx={{
+                  px: 2,
+                  py: 0.9,
+                  borderTop: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: 'action.hover',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.25
+                }}
+              >
+                <Edit fontSize="small" color="primary" />
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="caption" fontWeight={700} color="primary" display="block">
+                    Editing message
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" noWrap display="block">
+                    {getMessagePreviewText(editingMessage)}
+                  </Typography>
+                </Box>
+                <IconButton size="small" onClick={handleCancelEdit}>
+                  <Close fontSize="small" />
+                </IconButton>
+              </Box>
+            )}
+
+            {/* Reply Banner */}
+            {replyingTo && !editingMessage && (
+              <Box
+                sx={{
+                  px: 2,
+                  py: 0.9,
+                  borderTop: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: 'action.hover',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.25,
+                  borderLeft: '3px solid',
+                  borderLeftColor: 'primary.main'
+                }}
+              >
+                <Reply fontSize="small" color="primary" />
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="caption" fontWeight={700} color="primary" display="block">
+                    Replying to{' '}
+                    {String(replyingTo.sender?._id || replyingTo.sender || '') === currentUserId
+                      ? 'yourself'
+                      : `${replyingTo.sender?.firstName || ''} ${replyingTo.sender?.lastName || ''}`.trim() ||
+                        'User'}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" noWrap display="block">
+                    {getMessagePreviewText(replyingTo)}
+                  </Typography>
+                </Box>
+                <IconButton size="small" onClick={() => setReplyingTo(null)}>
+                  <Close fontSize="small" />
+                </IconButton>
+              </Box>
+            )}
+
             {/* Selected File / Image Preview Strip */}
-            {selectedFile && !isRecording && !voiceDraft && (
+            {selectedFile && !isRecording && !voiceDraft && !editingMessage && (
               <Box
                 sx={{
                   px: 2,
@@ -1062,7 +2006,7 @@ export default function Messages() {
                 borderColor: 'divider',
                 display: 'flex',
                 alignItems: 'center',
-                gap: 0.75
+                gap: 0.5
               }}
             >
               {isRecording ? (
@@ -1121,59 +2065,97 @@ export default function Messages() {
                 </>
               ) : (
                 <>
-                  <Tooltip title="Attach any file (max 10 MB)">
+                  {!editingMessage && (
+                    <>
+                      <Tooltip title="Attach any file (max 10 MB)">
+                        <IconButton
+                          size="small"
+                          onClick={() => fileInputRef.current?.click()}
+                          disabled={uploading}
+                        >
+                          <AttachFile fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                      <Tooltip title="Send image">
+                        <IconButton
+                          size="small"
+                          onClick={() => imageInputRef.current?.click()}
+                          disabled={uploading}
+                        >
+                          <ImageIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </>
+                  )}
+                  <Tooltip title="Emoji">
                     <IconButton
                       size="small"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={uploading}
+                      onClick={(e) => setComposerEmojiAnchor(e.currentTarget)}
+                      disabled={uploading || savingEdit}
                     >
-                      <AttachFile fontSize="small" />
-                    </IconButton>
-                  </Tooltip>
-                  <Tooltip title="Send image">
-                    <IconButton
-                      size="small"
-                      onClick={() => imageInputRef.current?.click()}
-                      disabled={uploading}
-                    >
-                      <ImageIcon fontSize="small" />
+                      <SentimentSatisfiedAlt fontSize="small" />
                     </IconButton>
                   </Tooltip>
                   <TextField
                     fullWidth
                     size="small"
+                    inputRef={messageInputRef}
                     placeholder={
-                      selectedFile
-                        ? 'Add a caption (optional)...'
-                        : isSelfConversation
-                          ? 'Write a note to yourself...'
-                          : 'Type a message...'
+                      editingMessage
+                        ? editingMessage.attachments?.length
+                          ? 'Edit caption (leave blank to clear)...'
+                          : 'Edit message...'
+                        : selectedFile
+                          ? 'Add a caption (optional)...'
+                          : isSelfConversation
+                            ? 'Write a note to yourself...'
+                            : 'Type a message...'
                     }
                     value={newMessage}
                     onChange={(e) => setNewMessage(e.target.value)}
-                    disabled={uploading}
+                    disabled={uploading || savingEdit}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (e.key === 'Escape') {
+                        if (editingMessage) handleCancelEdit();
+                        else if (replyingTo) setReplyingTo(null);
+                      } else if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         handleSendMessage();
                       }
                     }}
                   />
-                  {!newMessage.trim() && !selectedFile ? (
+                  {!editingMessage && !newMessage.trim() && !selectedFile ? (
                     <Tooltip title="Record voice note">
                       <IconButton color="primary" size="small" onClick={handleStartRecording}>
                         <Mic fontSize="small" />
                       </IconButton>
                     </Tooltip>
                   ) : (
-                    <IconButton
-                      color="primary"
-                      size="small"
-                      onClick={handleSendMessage}
-                      disabled={uploading || (!newMessage.trim() && !selectedFile)}
-                    >
-                      {uploading ? <CircularProgress size={18} /> : <Send fontSize="small" />}
-                    </IconButton>
+                    <Tooltip title={editingMessage ? 'Save edit' : 'Send'}>
+                      <span>
+                        <IconButton
+                          color="primary"
+                          size="small"
+                          onClick={handleSendMessage}
+                          disabled={
+                            uploading ||
+                            savingEdit ||
+                            (!editingMessage && !newMessage.trim() && !selectedFile) ||
+                            (editingMessage &&
+                              !newMessage.trim() &&
+                              !editingMessage.attachments?.length)
+                          }
+                        >
+                          {uploading || savingEdit ? (
+                            <CircularProgress size={18} />
+                          ) : editingMessage ? (
+                            <Check fontSize="small" />
+                          ) : (
+                            <Send fontSize="small" />
+                          )}
+                        </IconButton>
+                      </span>
+                    </Tooltip>
                   )}
                 </>
               )}
@@ -1181,6 +2163,128 @@ export default function Messages() {
           </>
         )}
       </Box>
+
+      {/* Message Context Menu (works smoothly on both desktop & touch) */}
+      <Menu
+        anchorEl={actionMenu.anchorEl}
+        open={Boolean(actionMenu.anchorEl && actionMenu.message)}
+        onClose={() => setActionMenu({ anchorEl: null, message: null })}
+      >
+        <MenuItem
+          onClick={() => {
+            const anchor = actionMenu.anchorEl;
+            const msgId = actionMenu.message?._id;
+            setActionMenu({ anchorEl: null, message: null });
+            if (anchor && msgId) {
+              setReactionPicker({ anchorEl: anchor, messageId: msgId });
+            }
+          }}
+        >
+          <ListItemIcon>
+            <AddReaction fontSize="small" />
+          </ListItemIcon>
+          React
+        </MenuItem>
+        <MenuItem
+          onClick={() => {
+            const msg = actionMenu.message;
+            setActionMenu({ anchorEl: null, message: null });
+            if (msg) handleStartReply(msg);
+          }}
+        >
+          <ListItemIcon>
+            <Reply fontSize="small" />
+          </ListItemIcon>
+          Reply
+        </MenuItem>
+        {actionMenu.message &&
+          String(actionMenu.message.sender?._id || actionMenu.message.sender) === currentUserId &&
+          !actionMenu.message.callInfo?.callId && (
+            <MenuItem
+              onClick={() => {
+                const msg = actionMenu.message;
+                setActionMenu({ anchorEl: null, message: null });
+                handleStartEdit(msg);
+              }}
+            >
+              <ListItemIcon>
+                <Edit fontSize="small" />
+              </ListItemIcon>
+              {actionMenu.message.attachments?.length ? 'Edit caption' : 'Edit'}
+            </MenuItem>
+          )}
+        {actionMenu.message &&
+          String(actionMenu.message.sender?._id || actionMenu.message.sender) === currentUserId && (
+            <MenuItem
+              sx={{ color: 'error.main' }}
+              onClick={() => {
+                const msg = actionMenu.message;
+                setActionMenu({ anchorEl: null, message: null });
+                requestDeleteMessage(msg);
+              }}
+            >
+              <ListItemIcon sx={{ color: 'error.main' }}>
+                <Delete fontSize="small" />
+              </ListItemIcon>
+              Delete
+            </MenuItem>
+          )}
+      </Menu>
+
+      {/* Composer Emoji Picker (stays open so users can add multiple emojis) */}
+      <EmojiPickerPopover
+        anchorEl={composerEmojiAnchor}
+        open={Boolean(composerEmojiAnchor)}
+        onClose={() => setComposerEmojiAnchor(null)}
+        onSelect={handleInsertEmoji}
+        closeOnSelect={false}
+        showQuickBar={false}
+      />
+
+      {/* Message Reaction Emoji Picker */}
+      <EmojiPickerPopover
+        anchorEl={reactionPicker.anchorEl}
+        open={Boolean(reactionPicker.anchorEl && reactionPicker.messageId)}
+        onClose={() => setReactionPicker({ anchorEl: null, messageId: null })}
+        onSelect={(emoji) => {
+          if (reactionPicker.messageId) {
+            handleToggleReaction(reactionPicker.messageId, emoji);
+          }
+        }}
+        closeOnSelect={true}
+        showQuickBar={true}
+        activeEmojis={activeReactionEmojis}
+      />
+
+      {/* Delete Message / Attachment Confirmation Dialog */}
+      <Dialog
+        open={Boolean(deleteConfirm)}
+        onClose={() => !deletingBusy && setDeleteConfirm(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ pb: 1 }}>Confirm Delete</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">{deleteConfirm?.label}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+            This cannot be undone.
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button size="small" onClick={() => setDeleteConfirm(null)} disabled={deletingBusy}>
+            Cancel
+          </Button>
+          <Button
+            size="small"
+            color="error"
+            variant="contained"
+            onClick={handleConfirmDelete}
+            disabled={deletingBusy}
+          >
+            {deletingBusy ? 'Deleting...' : 'Delete'}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       {/* Full-size Image Preview Dialog */}
       <Dialog

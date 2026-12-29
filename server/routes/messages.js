@@ -1,14 +1,17 @@
 const router = require('express').Router();
 const mongoose = require('mongoose');
+const path = require('path');
+const multer = require('multer');
 const authMiddleware = require('../middleware/auth');
 const { Conversation } = require('../models/conversation');
 const { Message } = require('../models/message');
+const { MessageAttachment } = require('../models/messageAttachment');
+const { MessageMeta } = require('../models/messageMeta');
+const { CallSession } = require('../models/callSession');
 const { User } = require('../models/user');
 const { Department } = require('../models/department');
-const path = require('path');
-const multer = require('multer');
-const { MessageAttachment } = require('../models/messageAttachment');
 
+const USER_SELECT = 'firstName lastName email facultyId role department';
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB (safely below MongoDB's 16 MB doc limit)
 
 const upload = multer({
@@ -16,6 +19,7 @@ const upload = multer({
   limits: { fileSize: MAX_FILE_SIZE_BYTES }
 });
 
+// Only serve safe raster images inline; SVGs/HTML stay as forced downloads to prevent XSS
 const SAFE_INLINE_IMAGES = new Set([
   'image/jpeg',
   'image/jpg',
@@ -23,6 +27,14 @@ const SAFE_INLINE_IMAGES = new Set([
   'image/gif',
   'image/webp'
 ]);
+
+function getUserId(req) {
+  return String(req.user?.id || req.user?._id || '');
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 function normalizeMimeType(mimeType = '') {
   return mimeType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
@@ -36,11 +48,21 @@ function getAttachmentCategory(mimeType = '', isVoiceNote = false) {
   return 'file';
 }
 
-function getFallbackMessageText(category, originalName, isVoiceNote) {
+function getFallbackMessageText(category, originalName, isVoiceNote = false) {
   if (isVoiceNote) return '🎤 Voice message';
   if (category === 'image') return `📷 ${originalName}`;
   if (category === 'audio') return `🎵 ${originalName}`;
   return `📎 ${originalName}`;
+}
+
+function isDefaultAttachmentText(text, attachment) {
+  if (!attachment) return false;
+  return (
+    text === '🎤 Voice message' ||
+    text === `📷 ${attachment.originalName}` ||
+    text === `📎 ${attachment.originalName}` ||
+    text === `🎵 ${attachment.originalName}`
+  );
 }
 
 function sanitizeFileName(name = 'file') {
@@ -55,42 +77,6 @@ function handleSingleUpload(req, res, next) {
     }
     return res.status(400).send({ message: err.message || 'Invalid file upload' });
   });
-}
-
-async function attachFilesToMessages(messages) {
-  if (!messages.length) return [];
-
-  const messageIds = messages.map((m) => m._id);
-  const allAttachments = await MessageAttachment.find({
-    message: { $in: messageIds }
-  })
-    .select('-data')
-    .lean();
-
-  const byMessage = new Map();
-  for (const att of allAttachments) {
-    const key = String(att.message);
-    if (!byMessage.has(key)) byMessage.set(key, []);
-    byMessage.get(key).push(att);
-  }
-
-  return messages.map((msg) => {
-    const plain = typeof msg.toObject === 'function' ? msg.toObject() : msg;
-    return {
-      ...plain,
-      attachments: byMessage.get(String(plain._id)) || []
-    };
-  });
-}
-
-const USER_SELECT = 'firstName lastName email facultyId role department';
-
-function getUserId(req) {
-  return String(req.user?.id || req.user?._id || '');
-}
-
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function populateConversation(query) {
@@ -129,6 +115,188 @@ async function getOrCreateSelfConversation(userId) {
   return selfConv;
 }
 
+async function resolveValidReplyTarget(replyToRaw, conversationId) {
+  if (!replyToRaw || typeof replyToRaw !== 'string' || !replyToRaw.trim()) {
+    return null;
+  }
+  const replyToId = replyToRaw.trim();
+  if (!mongoose.isValidObjectId(replyToId)) {
+    return { error: 'Invalid reply target ID' };
+  }
+  const target = await Message.findOne({
+    _id: replyToId,
+    conversation: conversationId
+  }).select('_id');
+  if (!target) {
+    return { error: 'The message you are replying to no longer exists' };
+  }
+  return { targetId: target._id };
+}
+
+async function enrichMessages(messages) {
+  if (!messages || !messages.length) return [];
+
+  const plainMessages = messages.map((msg) =>
+    typeof msg.toObject === 'function' ? msg.toObject() : msg
+  );
+  const messageIds = plainMessages.map((m) => m._id);
+
+  const [allAttachments, allMetas] = await Promise.all([
+    MessageAttachment.find({ message: { $in: messageIds } })
+      .select('-data')
+      .lean(),
+    MessageMeta.find({ message: { $in: messageIds } })
+      .populate('reactions.user', 'firstName lastName email')
+      .lean()
+  ]);
+
+  const attachmentsByMessage = new Map();
+  for (const att of allAttachments) {
+    const key = String(att.message);
+    if (!attachmentsByMessage.has(key)) attachmentsByMessage.set(key, []);
+    attachmentsByMessage.get(key).push(att);
+  }
+
+  const metaByMessage = new Map();
+  const replyIdsSet = new Set();
+  const callIdsSet = new Set();
+
+  for (const meta of allMetas) {
+    metaByMessage.set(String(meta.message), meta);
+    if (meta.replyTo) replyIdsSet.add(String(meta.replyTo));
+    if (meta.callInfo?.callId) callIdsSet.add(String(meta.callInfo.callId));
+  }
+
+  const replyIds = Array.from(replyIdsSet);
+  const callIds = Array.from(callIdsSet);
+
+  const [replyMessages, replyAttachments, callSessions] = await Promise.all([
+    replyIds.length
+      ? Message.find({ _id: { $in: replyIds } })
+          .populate('sender', 'firstName lastName email facultyId')
+          .lean()
+      : [],
+    replyIds.length
+      ? MessageAttachment.find({ message: { $in: replyIds } })
+          .select('message originalName category size duration')
+          .lean()
+      : [],
+    callIds.length
+      ? CallSession.find({ _id: { $in: callIds } })
+          .select('status callType roomName title participants host startedAt endedAt')
+          .lean()
+      : []
+  ]);
+
+  const replyAttsByMsg = new Map();
+  for (const att of replyAttachments) {
+    const key = String(att.message);
+    if (!replyAttsByMsg.has(key)) replyAttsByMsg.set(key, []);
+    replyAttsByMsg.get(key).push(att);
+  }
+
+  const replyMsgMap = new Map();
+  for (const rMsg of replyMessages) {
+    replyMsgMap.set(String(rMsg._id), rMsg);
+  }
+
+  const callMap = new Map();
+  for (const session of callSessions) {
+    callMap.set(String(session._id), session);
+  }
+
+  return plainMessages.map((msg) => {
+    const msgKey = String(msg._id);
+    const meta = metaByMessage.get(msgKey) || null;
+    const attachments = attachmentsByMessage.get(msgKey) || [];
+
+    let replyTo = null;
+    if (meta?.replyTo) {
+      const rMsg = replyMsgMap.get(String(meta.replyTo));
+      if (rMsg) {
+        replyTo = {
+          _id: rMsg._id,
+          text: rMsg.text,
+          sender: rMsg.sender || null,
+          attachments: replyAttsByMsg.get(String(rMsg._id)) || [],
+          isDeleted: false
+        };
+      } else {
+        replyTo = {
+          _id: null,
+          text: 'Original message was deleted',
+          sender: null,
+          attachments: [],
+          isDeleted: true
+        };
+      }
+    } else if (meta?.hadReply) {
+      replyTo = {
+        _id: null,
+        text: 'Original message was deleted',
+        sender: null,
+        attachments: [],
+        isDeleted: true
+      };
+    }
+
+    let callInfo = null;
+    if (meta?.callInfo?.callId) {
+      const session = callMap.get(String(meta.callInfo.callId));
+      callInfo = {
+        ...meta.callInfo,
+        status: session?.status || 'ended',
+        joinedCount: session
+          ? session.participants.filter((p) => p.status === 'joined').length
+          : 0,
+        participantCount: session ? session.participants.length : 0,
+        host: session?.host || null,
+        startedAt: session?.startedAt || null,
+        endedAt: session?.endedAt || null
+      };
+    }
+
+    const reactions = (meta?.reactions || []).filter((r) => r && r.emoji && r.user);
+
+    return {
+      ...msg,
+      attachments,
+      replyTo,
+      hadReply: Boolean(meta?.hadReply),
+      editedAt: meta?.editedAt || null,
+      reactions,
+      callInfo
+    };
+  });
+}
+
+async function deleteMessageAndCleanup(message, conversation) {
+  const msgId = message._id;
+
+  await Promise.all([
+    MessageAttachment.deleteMany({ message: msgId }),
+    MessageMeta.deleteOne({ message: msgId }),
+    MessageMeta.updateMany(
+      { replyTo: msgId },
+      { $set: { replyTo: null, hadReply: true } }
+    )
+  ]);
+
+  await message.deleteOne();
+
+  let newLastMessageId = conversation.lastMessage || null;
+  if (String(conversation.lastMessage || '') === String(msgId)) {
+    const latest = await Message.findOne({ conversation: conversation._id })
+      .sort({ createdAt: -1 })
+      .select('_id');
+    newLastMessageId = latest ? latest._id : null;
+    conversation.set('lastMessage', latest ? latest._id : undefined);
+    await conversation.save();
+  }
+
+  return newLastMessageId;
+}
+
 // 1. Search or browse users (supports full name, email, facultyId, role, department)
 router.get('/users/search', authMiddleware, async (req, res) => {
   try {
@@ -136,7 +304,6 @@ router.get('/users/search', authMiddleware, async (req, res) => {
     const rawQuery = typeof req.query.query === 'string' ? req.query.query.trim() : '';
     const includeSelf = req.query.includeSelf === 'true';
 
-    // Match active users and legacy docs without an explicit isActive flag
     const filter = {
       isActive: { $ne: false }
     };
@@ -242,7 +409,6 @@ router.post('/conversations/direct', authMiddleware, async (req, res) => {
       return res.status(404).send({ message: 'User not found with that email' });
     }
 
-    // If user selected themselves, return their pinned self conversation
     if (targetUser._id.toString() === currentUserId) {
       const selfConv = await getOrCreateSelfConversation(currentUserId);
       return res.status(200).send(selfConv);
@@ -251,15 +417,13 @@ router.post('/conversations/direct', authMiddleware, async (req, res) => {
     let conversation = await populateConversation(
       Conversation.findOne({
         isGroup: false,
-        isSelf: { $ne: true },
-        participants: { $all: [currentUserId, targetUser._id],$size: 2 }
+        participants: { $all: [currentUserId, targetUser._id], $size: 2 }
       })
     );
 
     if (!conversation) {
       conversation = new Conversation({
         isGroup: false,
-        isSelf: false,
         participants: [currentUserId, targetUser._id]
       });
       await conversation.save();
@@ -294,7 +458,6 @@ router.post('/conversations/group', authMiddleware, async (req, res) => {
     const group = new Conversation({
       name: name.trim(),
       isGroup: true,
-      isSelf: false,
       participants: uniqueMembers,
       admin: currentUserId
     });
@@ -408,8 +571,12 @@ router.delete('/conversations/:id', authMiddleware, async (req, res) => {
       return res.status(403).send({ message: 'Only the group admin can delete this group' });
     }
 
-    await MessageAttachment.deleteMany({ conversation: group._id });
-    await Message.deleteMany({ conversation: group._id });
+    await Promise.all([
+      MessageAttachment.deleteMany({ conversation: group._id }),
+      MessageMeta.deleteMany({ conversation: group._id }),
+      CallSession.deleteMany({ conversation: group._id }),
+      Message.deleteMany({ conversation: group._id })
+    ]);
     await group.deleteOne();
 
     return res.status(200).send({ message: 'Group deleted successfully' });
@@ -419,7 +586,7 @@ router.delete('/conversations/:id', authMiddleware, async (req, res) => {
   }
 });
 
-// 8. Get messages for a conversation
+// 8. Get messages for a conversation (enriched with attachments, replies, edits, reactions, callInfo)
 router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -437,10 +604,10 @@ router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
     }
 
     const messages = await Message.find({ conversation: req.params.id })
-    .populate('sender', 'firstName lastName email facultyId')
-    .sort({ createdAt: 1 });
+      .populate('sender', 'firstName lastName email facultyId')
+      .sort({ createdAt: 1 });
 
-    const enrichedMessages = await attachFilesToMessages(messages);
+    const enrichedMessages = await enrichMessages(messages);
     return res.status(200).send(enrichedMessages);
   } catch (err) {
     console.error('Fetch messages error:', err);
@@ -448,11 +615,11 @@ router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
   }
 });
 
-// 9. Send a message
+// 9. Send a text message (supports optional replyTo)
 router.post('/conversations/:id/messages', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
-    const { text } = req.body;
+    const { text, replyTo } = req.body;
 
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).send({ message: 'Invalid conversation ID' });
@@ -469,6 +636,11 @@ router.post('/conversations/:id/messages', authMiddleware, async (req, res) => {
       return res.status(403).send({ message: 'Access denied' });
     }
 
+    const replyResolution = await resolveValidReplyTarget(replyTo, req.params.id);
+    if (replyResolution?.error) {
+      return res.status(400).send({ message: replyResolution.error });
+    }
+
     const message = new Message({
       conversation: req.params.id,
       sender: currentUserId,
@@ -476,18 +648,28 @@ router.post('/conversations/:id/messages', authMiddleware, async (req, res) => {
     });
     await message.save();
 
+    if (replyResolution?.targetId) {
+      await MessageMeta.create({
+        conversation: req.params.id,
+        message: message._id,
+        replyTo: replyResolution.targetId,
+        hadReply: true
+      });
+    }
+
     conversation.lastMessage = message._id;
     await conversation.save();
 
     await message.populate('sender', 'firstName lastName email facultyId');
-    return res.status(201).send(message);
+    const [enriched] = await enrichMessages([message]);
+    return res.status(201).send(enriched);
   } catch (err) {
     console.error('Send message error:', err);
     return res.status(500).send({ message: 'Failed to send message' });
   }
 });
 
-// 10. Upload any file, image, or voice note to a conversation
+// 10. Upload any file, image, or voice note (supports optional caption, replyTo, duration)
 router.post(
   '/conversations/:id/messages/attachment',
   authMiddleware,
@@ -511,14 +693,20 @@ router.post(
         return res.status(403).send({ message: 'Access denied' });
       }
 
+      const replyResolution = await resolveValidReplyTarget(req.body.replyTo, req.params.id);
+      if (replyResolution?.error) {
+        return res.status(400).send({ message: replyResolution.error });
+      }
+
       const originalName = sanitizeFileName(req.file.originalname);
       const mimeType = normalizeMimeType(req.file.mimetype);
       const isVoiceNote = req.body.isVoiceNote === 'true';
       const category = getAttachmentCategory(mimeType, isVoiceNote);
       const parsedDuration = Number(req.body.duration);
-      const duration = Number.isFinite(parsedDuration) && parsedDuration > 0
-        ? Math.round(parsedDuration)
-        : undefined;
+      const duration =
+        Number.isFinite(parsedDuration) && parsedDuration > 0
+          ? Math.round(parsedDuration)
+          : undefined;
 
       const caption = typeof req.body.caption === 'string' ? req.body.caption.trim() : '';
       const messageText = caption || getFallbackMessageText(category, originalName, isVoiceNote);
@@ -542,16 +730,21 @@ router.post(
       });
       await attachment.save();
 
+      if (replyResolution?.targetId) {
+        await MessageMeta.create({
+          conversation: req.params.id,
+          message: message._id,
+          replyTo: replyResolution.targetId,
+          hadReply: true
+        });
+      }
+
       conversation.lastMessage = message._id;
       await conversation.save();
 
       await message.populate('sender', 'firstName lastName email facultyId');
-
-      const { data: _omit, ...attachmentMeta } = attachment.toObject();
-      return res.status(201).send({
-        ...message.toObject(),
-        attachments: [attachmentMeta]
-      });
+      const [enriched] = await enrichMessages([message]);
+      return res.status(201).send(enriched);
     } catch (err) {
       console.error('Upload attachment error:', err);
       return res.status(500).send({ message: 'Failed to upload attachment' });
@@ -594,6 +787,278 @@ router.get('/attachments/:attachmentId', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('Fetch attachment error:', err);
     return res.status(500).send({ message: 'Failed to load attachment' });
+  }
+});
+
+// 12. Edit a message (sender only; supports editing captions on attachment messages)
+router.put('/conversations/:id/messages/:messageId', authMiddleware, async (req, res) => {
+  try {
+    const currentUserId = getUserId(req);
+    const { text } = req.body;
+
+    if (
+      !mongoose.isValidObjectId(req.params.id) ||
+      !mongoose.isValidObjectId(req.params.messageId)
+    ) {
+      return res.status(400).send({ message: 'Invalid conversation or message ID' });
+    }
+
+    const conversation = await Conversation.findById(req.params.id);
+    if (!conversation) {
+      return res.status(404).send({ message: 'Conversation not found' });
+    }
+    if (!conversation.participants.some((p) => p.toString() === currentUserId)) {
+      return res.status(403).send({ message: 'Access denied' });
+    }
+
+    const message = await Message.findOne({
+      _id: req.params.messageId,
+      conversation: req.params.id
+    });
+    if (!message) {
+      return res.status(404).send({ message: 'Message not found' });
+    }
+    if (String(message.sender) !== currentUserId) {
+      return res.status(403).send({ message: 'You can only edit your own messages' });
+    }
+
+    const existingMeta = await MessageMeta.findOne({ message: message._id }).select('callInfo');
+    if (existingMeta?.callInfo?.callId) {
+      return res.status(400).send({ message: 'Call messages cannot be edited' });
+    }
+
+    const attachments = await MessageAttachment.find({ message: message._id })
+      .select('originalName category')
+      .lean();
+
+    const trimmed = typeof text === 'string' ? text.trim() : '';
+    if (!trimmed && attachments.length === 0) {
+      return res.status(400).send({ message: 'Message text cannot be empty' });
+    }
+
+    const nextText = trimmed
+      ? trimmed
+      : getFallbackMessageText(
+          attachments[0].category,
+          attachments[0].originalName,
+          attachments[0].category === 'audio' &&
+            attachments[0].originalName.startsWith('voice-note-')
+        );
+
+    message.text = nextText;
+    await message.save();
+
+    await MessageMeta.findOneAndUpdate(
+      { message: message._id },
+      {
+        $set: { editedAt: new Date() },
+        $setOnInsert: {
+          conversation: req.params.id,
+          message: message._id
+        }
+      },
+      { upsert: true, new: true }
+    );
+
+    await message.populate('sender', 'firstName lastName email facultyId');
+    const [enriched] = await enrichMessages([message]);
+    return res.status(200).send(enriched);
+  } catch (err) {
+    console.error('Edit message error:', err);
+    return res.status(500).send({ message: 'Failed to edit message' });
+  }
+});
+
+// 13. Delete a message along with its attachments, voice notes, and metadata (sender only)
+router.delete('/conversations/:id/messages/:messageId', authMiddleware, async (req, res) => {
+  try {
+    const currentUserId = getUserId(req);
+
+    if (
+      !mongoose.isValidObjectId(req.params.id) ||
+      !mongoose.isValidObjectId(req.params.messageId)
+    ) {
+      return res.status(400).send({ message: 'Invalid conversation or message ID' });
+    }
+
+    const conversation = await Conversation.findById(req.params.id);
+    if (!conversation) {
+      return res.status(404).send({ message: 'Conversation not found' });
+    }
+    if (!conversation.participants.some((p) => p.toString() === currentUserId)) {
+      return res.status(403).send({ message: 'Access denied' });
+    }
+
+    const message = await Message.findOne({
+      _id: req.params.messageId,
+      conversation: req.params.id
+    });
+    if (!message) {
+      return res.status(404).send({ message: 'Message not found' });
+    }
+    if (String(message.sender) !== currentUserId) {
+      return res.status(403).send({ message: 'You can only delete your own messages' });
+    }
+
+    const newLastMessageId = await deleteMessageAndCleanup(message, conversation);
+    return res.status(200).send({
+      message: 'Message deleted',
+      deletedMessageId: String(req.params.messageId),
+      lastMessage: newLastMessageId
+    });
+  } catch (err) {
+    console.error('Delete message error:', err);
+    return res.status(500).send({ message: 'Failed to delete message' });
+  }
+});
+
+// 14. Delete a single attachment (removes whole message if no caption or other files remain)
+router.delete(
+  '/conversations/:id/messages/:messageId/attachments/:attachmentId',
+  authMiddleware,
+  async (req, res) => {
+    try {
+      const currentUserId = getUserId(req);
+
+      if (
+        !mongoose.isValidObjectId(req.params.id) ||
+        !mongoose.isValidObjectId(req.params.messageId) ||
+        !mongoose.isValidObjectId(req.params.attachmentId)
+      ) {
+        return res.status(400).send({ message: 'Invalid ID' });
+      }
+
+      const conversation = await Conversation.findById(req.params.id);
+      if (!conversation) {
+        return res.status(404).send({ message: 'Conversation not found' });
+      }
+      if (!conversation.participants.some((p) => p.toString() === currentUserId)) {
+        return res.status(403).send({ message: 'Access denied' });
+      }
+
+      const message = await Message.findOne({
+        _id: req.params.messageId,
+        conversation: req.params.id
+      });
+      if (!message) {
+        return res.status(404).send({ message: 'Message not found' });
+      }
+      if (String(message.sender) !== currentUserId) {
+        return res.status(403).send({ message: 'You can only delete your own attachments' });
+      }
+
+      const attachment = await MessageAttachment.findOne({
+        _id: req.params.attachmentId,
+        message: message._id,
+        conversation: req.params.id
+      }).select('originalName category');
+      if (!attachment) {
+        return res.status(404).send({ message: 'Attachment not found' });
+      }
+
+      await MessageAttachment.deleteOne({ _id: attachment._id });
+
+      const remainingCount = await MessageAttachment.countDocuments({ message: message._id });
+      const wasOnlyAttachmentWithoutCaption =
+        remainingCount === 0 && isDefaultAttachmentText(message.text, attachment);
+
+      if (wasOnlyAttachmentWithoutCaption) {
+        const newLastMessageId = await deleteMessageAndCleanup(message, conversation);
+        return res.status(200).send({
+          deletedAttachmentId: String(attachment._id),
+          deletedMessage: true,
+          deletedMessageId: String(message._id),
+          lastMessage: newLastMessageId
+        });
+      }
+
+      await message.populate('sender', 'firstName lastName email facultyId');
+      const [enriched] = await enrichMessages([message]);
+      return res.status(200).send({
+        deletedAttachmentId: String(attachment._id),
+        deletedMessage: false,
+        message: enriched
+      });
+    } catch (err) {
+      console.error('Delete attachment error:', err);
+      return res.status(500).send({ message: 'Failed to delete attachment' });
+    }
+  }
+);
+
+// 15. Toggle an emoji reaction on a message
+router.post('/conversations/:id/messages/:messageId/reactions', authMiddleware, async (req, res) => {
+  try {
+    const currentUserId = getUserId(req);
+    const rawEmoji = typeof req.body.emoji === 'string' ? req.body.emoji.trim() : '';
+
+    if (
+      !mongoose.isValidObjectId(req.params.id) ||
+      !mongoose.isValidObjectId(req.params.messageId)
+    ) {
+      return res.status(400).send({ message: 'Invalid conversation or message ID' });
+    }
+    if (!rawEmoji || rawEmoji.length > 16) {
+      return res.status(400).send({ message: 'Valid emoji is required' });
+    }
+
+    const conversation = await Conversation.findById(req.params.id);
+    if (!conversation) {
+      return res.status(404).send({ message: 'Conversation not found' });
+    }
+    if (!conversation.participants.some((p) => p.toString() === currentUserId)) {
+      return res.status(403).send({ message: 'Access denied' });
+    }
+
+    const message = await Message.findOne({
+      _id: req.params.messageId,
+      conversation: req.params.id
+    });
+    if (!message) {
+      return res.status(404).send({ message: 'Message not found' });
+    }
+
+    let meta = await MessageMeta.findOne({ message: message._id });
+    if (!meta) {
+      try {
+        meta = new MessageMeta({
+          conversation: req.params.id,
+          message: message._id,
+          reactions: [{ user: currentUserId, emoji: rawEmoji }]
+        });
+        await meta.save();
+      } catch (err) {
+        // Handle rare concurrent reaction creation
+        if (err.code !== 11000) throw err;
+        meta = await MessageMeta.findOne({ message: message._id });
+        const idx = meta.reactions.findIndex(
+          (r) => String(r.user?._id || r.user) === currentUserId && r.emoji === rawEmoji
+        );
+        if (idx >= 0) {
+          meta.reactions.splice(idx, 1);
+        } else {
+          meta.reactions.push({ user: currentUserId, emoji: rawEmoji });
+        }
+        await meta.save();
+      }
+    } else {
+      const idx = meta.reactions.findIndex(
+        (r) => String(r.user?._id || r.user) === currentUserId && r.emoji === rawEmoji
+      );
+      if (idx >= 0) {
+        meta.reactions.splice(idx, 1);
+      } else {
+        meta.reactions.push({ user: currentUserId, emoji: rawEmoji });
+      }
+      await meta.save();
+    }
+
+    await message.populate('sender', 'firstName lastName email facultyId');
+    const [enriched] = await enrichMessages([message]);
+    return res.status(200).send(enriched);
+  } catch (err) {
+    console.error('Toggle reaction error:', err);
+    return res.status(500).send({ message: 'Failed to update reaction' });
   }
 });
 

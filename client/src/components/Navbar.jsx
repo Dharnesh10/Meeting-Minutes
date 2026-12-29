@@ -219,65 +219,98 @@ useEffect(() => {
       }}
     >
       <Toolbar sx={{ justifyContent: 'flex-end', minHeight: 72 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Tooltip title={themeMode === 'light' ? 'Dark Mode' : 'Light Mode'}>
-            <IconButton onClick={toggleTheme} color="inherit">
-              {themeMode === 'light' ? <Brightness4 /> : <Brightness7 />}
-            </IconButton>
-          </Tooltip>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+  <Tooltip title={themeMode === 'light' ? 'Dark Mode' : 'Light Mode'}>
+    <IconButton onClick={toggleTheme} color="inherit" size="small">
+      {themeMode === 'light' ? <Brightness4 fontSize="small" /> : <Brightness7 fontSize="small" />}
+    </IconButton>
+  </Tooltip>
 
-          <Tooltip title="Messages">
-            <IconButton color="inherit">
-              <ChatBubbleOutline />
-            </IconButton>
-          </Tooltip>
+  <Tooltip title="Messages">
+    <IconButton color="inherit" size="small">
+      <ChatBubbleOutline fontSize="small" />
+    </IconButton>
+  </Tooltip>
 
-          <Tooltip title="Notifications">
-            <IconButton color="inherit" onClick={handleNotificationClick}>
-              <Badge badgeContent={unreadCount} color="error">
-                <Notifications />
-              </Badge>
-            </IconButton>
-          </Tooltip>
+  <Tooltip title="Notifications">
+    <IconButton color="inherit" size="small" onClick={handleNotificationClick}>
+      <Badge badgeContent={unreadCount} color="error">
+        <Notifications fontSize="small" />
+      </Badge>
+    </IconButton>
+  </Tooltip>
 
-          <Tooltip title="Account">
-            <IconButton
-              onClick={handleProfileClick}
-              sx={{
-                ml: 1,
-                p: 0.5,
-                borderRadius: 2,
-                '&:hover': {
-                  backgroundColor: (theme) => alpha(theme.palette.primary.main, 0.1),
-                }
-              }}
-            >
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                <Avatar
+  <Tooltip title="Account">
+    <IconButton
+      onClick={handleProfileClick}
+      sx={{
+        ml: 0.75,
+        px: 1,
+        py: 0.5,
+        borderRadius: 1.5,
+        '&:hover': {
+          backgroundColor: (theme) => alpha(theme.palette.primary.main, 0.08),
+        },
+      }}
+    >
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Avatar
+                sx={{
+                  width: 32,
+                  height: 32,
+                  bgcolor: 'primary.main',
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                }}
+              >
+                {name?.charAt(0).toUpperCase() || 'U'}
+              </Avatar>
+              <Box
+                sx={{
+                  display: { xs: 'none', sm: 'flex' },
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  justifyContent: 'center',
+                  minWidth: 0,
+                  maxWidth: 130,
+                }}
+              >
+                <Typography
+                  noWrap
                   sx={{
-                    width: 36,
-                    height: 36,
-                    bgcolor: 'primary.main',
-                    fontSize: '1rem',
+                    fontSize: '0.825rem',
                     fontWeight: 600,
+                    lineHeight: 1.2,
+                    color: 'text.primary',
+                    width: '100%',
+                    textAlign: 'left',
                   }}
                 >
-                  {name.charAt(0).toUpperCase()}
-                </Avatar>
-                <Box sx={{ display: { xs: 'none', sm: 'block' }, textAlign: 'left' }}>
-                  <Typography variant="body2" fontWeight={600} sx={{ lineHeight: 1.2 }}>
-                    {name}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1 }}>
-                    View Profile
-                  </Typography>
-                </Box>
-                <ExpandMore sx={{ fontSize: 20, display: { xs: 'none', sm: 'block' } }} />
+                  {name}
+                </Typography>
+                <Typography
+                  noWrap
+                  sx={{
+                    fontSize: '0.68rem',
+                    lineHeight: 1.2,
+                    color: 'text.secondary',
+                    mt: 0.15,
+                  }}
+                >
+                  View Profile
+                </Typography>
               </Box>
-            </IconButton>
-          </Tooltip>
-        </Box>
-
+              <ExpandMore
+                sx={{
+                  fontSize: 18,
+                  color: 'text.secondary',
+                  display: { xs: 'none', sm: 'block' },
+                }}
+              />
+            </Box>
+          </IconButton>
+        </Tooltip>
+      </Box>
         {/* Notifications Menu */}
         <Menu
           anchorEl={notificationAnchor}

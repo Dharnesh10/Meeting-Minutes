@@ -55,18 +55,26 @@ useEffect(() => {
 
   try {
     const decoded = jwtDecode(token);
-    // Log this specifically to see what's inside during the render
 
-    // Match the key from your console log exactly
-    if (decoded.firstName) {
-      setName(decoded.firstName);
-    } else if (decoded.firstName) {
-      setName(`${decoded.firstName} ${decoded.lastName || ''}`.trim());
-    }
+    // Get name from localStorage (supports either a 'user' JSON object or direct keys)
+    const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+    const firstName =
+      decoded.firstName ||
+      storedUser.firstName ||
+      localStorage.getItem('firstName') ||
+      '';
+    const lastName =
+      decoded.lastName ||
+      storedUser.lastName ||
+      localStorage.getItem('lastName') ||
+      '';
+
+    const fullName = [firstName, lastName].filter(Boolean).join(' ');
+    setName(fullName || 'User');
   } catch (error) {
     console.error('Navbar token error:', error);
   }
-}, []); // Empty dependency array ensures this runs once on mount
+}, []);
 
   // Fetch notifications on mount and poll every 30 seconds
   useEffect(() => {

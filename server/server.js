@@ -12,6 +12,8 @@ const meetingMinutesRoutes = require('./routes/meetingMinutes');
 const userActivityRoutes = require('./routes/userActivity');
 const notificationRoutes = require('./routes/notifications');
 const taskRoutes = require('./routes/tasks');
+//from 2027
+const messageRoutes = require('./routes/messages');
 
 // ✅ UPDATED: Import unified auto-complete service
 const { startAutoCompleteMeetingService } = require('./services/autoCompleteMeeting');
@@ -37,6 +39,8 @@ app.use('/api/minutes', meetingMinutesRoutes);
 app.use('/api/attendance', userActivityRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/tasks', taskRoutes);
+///from 2027
+app.use('/api/messages', messageRoutes);
 
 // Get current user info
 app.get('/api/me', require('./middleware/auth'), async (req, res) => {

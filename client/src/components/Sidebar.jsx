@@ -111,24 +111,28 @@ export default function Sidebar({ open, setOpen }) {
   const [pendingCount, setPendingCount] = useState(0);
   const [paymentsOpen, setPaymentsOpen] = useState(false);
 
-  React.useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
+React.useEffect(() => {
+  const token = localStorage.getItem('token');
+  if (!token) return;
 
-    try {
-      const decoded = jwtDecode(token);
-      console.log(decoded)
-      setName(
-        [decoded.firstName, decoded.lastName].filter(Boolean).join(' ') ||
-        decoded.userName ||
-        'User'
-      );
-      setEmail(decoded.email || decoded.userEmail || '');
-    } catch (error) {
-      console.error('Failed to decode token:', error);
-    }
-    fetchPendingCount();
-  }, [navigate]);
+  try {
+    const decoded = jwtDecode(token);
+
+    // Get name from localStorage (check both a stored 'user' object and direct keys)
+    const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+    const firstName =
+      storedUser.firstName || localStorage.getItem('firstName') || '';
+    const lastName =
+      storedUser.lastName || localStorage.getItem('lastName') || '';
+
+    const fullName = [firstName, lastName].filter(Boolean).join(' ');
+    setName(fullName || 'User');
+    setEmail(decoded.email || storedUser.email || '');
+  } catch (error) {
+    console.error('Failed to decode token:', error);
+  }
+  fetchPendingCount();
+}, [navigate]);
 
   const fetchPendingCount = async () => {
     try {

@@ -273,7 +273,7 @@ function MessageAttachmentView({
       );
     }
     return (
-      <Box sx={{ mb: 0.25 }}>
+      <Box sx={{ mb: 0.25, maxWidth: '100%' }}>
         <Box
           component="img"
           src={blobUrl}
@@ -281,7 +281,7 @@ function MessageAttachmentView({
           onClick={() => onPreviewImage({ url: blobUrl, name: attachment.originalName })}
           sx={{
             display: 'block',
-            maxWidth: { xs: 210, sm: 260 },
+            maxWidth: { xs: 200, sm: 260 },
             maxHeight: 240,
             width: '100%',
             borderRadius: 1.5,
@@ -289,11 +289,20 @@ function MessageAttachmentView({
             cursor: 'pointer'
           }}
         />
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mt: 0.5, gap: 0.5 }}>
-          <Typography variant="caption" noWrap sx={{ maxWidth: 165, opacity: 0.85, fontSize: '0.68rem' }}>
+        <Stack
+          direction="row"
+          justifyContent="space-between"
+          alignItems="center"
+          sx={{ mt: 0.5, gap: 0.5, minWidth: 0 }}
+        >
+          <Typography
+            variant="caption"
+            noWrap
+            sx={{ flex: 1, minWidth: 0, opacity: 0.85, fontSize: '0.68rem' }}
+          >
             {attachment.originalName}
           </Typography>
-          <Stack direction="row" spacing={0.25} alignItems="center">
+          <Stack direction="row" spacing={0.25} alignItems="center" sx={{ flexShrink: 0 }}>
             <Tooltip title="Download image">
               <IconButton size="small" onClick={handleDownload} sx={{ color: 'inherit', p: 0.25 }}>
                 <Download sx={{ fontSize: 15 }} />
@@ -323,10 +332,10 @@ function MessageAttachmentView({
 
   if (attachment.category === 'audio') {
     return (
-      <Box sx={{ minWidth: { xs: 210, sm: 255 }, mb: 0.25 }}>
+      <Box sx={{ minWidth: { xs: 185, sm: 245 }, maxWidth: '100%', mb: 0.25 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
           <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
-            <GraphicEq sx={{ fontSize: 15, opacity: 0.85 }} />
+            <GraphicEq sx={{ fontSize: 15, opacity: 0.85, flexShrink: 0 }} />
             <Typography variant="caption" noWrap sx={{ fontSize: '0.7rem', opacity: 0.9 }}>
               Voice note
               {attachment.duration ? ` • ${formatTimer(attachment.duration)}` : ''}
@@ -339,7 +348,7 @@ function MessageAttachmentView({
                 size="small"
                 disabled={deleting}
                 onClick={() => onDeleteAttachment(attachment)}
-                sx={{ color: 'inherit', p: 0.25, ml: 0.5 }}
+                sx={{ color: 'inherit', p: 0.25, ml: 0.5, flexShrink: 0 }}
               >
                 {deleting ? (
                   <CircularProgress size={13} color="inherit" />
@@ -360,7 +369,7 @@ function MessageAttachmentView({
           <audio
             controls
             src={blobUrl}
-            style={{ width: '100%', height: 34, display: 'block' }}
+            style={{ width: '100%', maxWidth: '100%', height: 34, display: 'block' }}
           />
         )}
       </Box>
@@ -378,7 +387,8 @@ function MessageAttachmentView({
         mb: 0.25,
         borderRadius: 1.5,
         cursor: 'pointer',
-        minWidth: 195,
+        minWidth: { xs: 170, sm: 210 },
+        maxWidth: '100%',
         bgcolor: isMine ? 'rgba(255,255,255,0.16)' : 'background.paper',
         border: isMine ? '1px solid rgba(255,255,255,0.28)' : '1px solid',
         borderColor: isMine ? undefined : 'divider',
@@ -1509,7 +1519,9 @@ export default function Messages() {
             <Box
               sx={{
                 flex: 1,
+                minWidth: 0,
                 overflowY: 'auto',
+                overflowX: 'hidden',
                 px: { xs: 1.5, sm: 2.5 },
                 py: 2,
                 display: 'flex',
@@ -1548,6 +1560,7 @@ export default function Messages() {
                   const isHovered = hoveredMsgId === msg._id;
                   const isActionOpen = actionMenu.message?._id === msg._id;
                   const isReactOpen = reactionPicker.messageId === msg._id;
+                  const showQuickActions = isHovered || isActionOpen || isReactOpen;
 
                   return (
                     <Box
@@ -1559,6 +1572,8 @@ export default function Messages() {
                       onMouseEnter={() => setHoveredMsgId(msg._id)}
                       onMouseLeave={() => setHoveredMsgId(null)}
                       sx={{
+                        width: '100%',
+                        minWidth: 0,
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: isMine ? 'flex-end' : 'flex-start',
@@ -1577,11 +1592,13 @@ export default function Messages() {
 
                       <Box
                         sx={{
+                          width: '100%',
+                          minWidth: 0,
                           display: 'flex',
                           alignItems: 'center',
+                          justifyContent: 'flex-start',
                           flexDirection: isMine ? 'row-reverse' : 'row',
-                          gap: 0.5,
-                          maxWidth: '100%'
+                          gap: 0.5
                         }}
                       >
                         {/* Message Bubble */}
@@ -1591,8 +1608,11 @@ export default function Messages() {
                             px: 1.5,
                             py: 0.9,
                             borderRadius: 2,
-                            maxWidth: { xs: '78vw', sm: '62%' },
-                            minWidth: isCallMessage ? 230 : 'auto',
+                            minWidth: isCallMessage ? { xs: 200, sm: 230 } : 0,
+                            maxWidth: {
+                              xs: 'calc(100% - 36px)',
+                              sm: 'min(68%, calc(100% - 140px))'
+                            },
                             bgcolor: isMine ? 'primary.main' : 'action.hover',
                             color: isMine ? 'white' : 'text.primary'
                           }}
@@ -1609,6 +1629,8 @@ export default function Messages() {
                                 mb: 0.75,
                                 px: 1,
                                 py: 0.5,
+                                minWidth: 0,
+                                maxWidth: '100%',
                                 borderRadius: 1,
                                 borderLeft: '3px solid',
                                 borderColor: isMine ? 'rgba(255,255,255,0.75)' : 'primary.main',
@@ -1621,6 +1643,7 @@ export default function Messages() {
                                   variant="caption"
                                   fontWeight={700}
                                   display="block"
+                                  noWrap
                                   sx={{
                                     fontSize: '0.68rem',
                                     color: isMine ? 'rgba(255,255,255,0.92)' : 'primary.main'
@@ -1641,7 +1664,7 @@ export default function Messages() {
                                   fontSize: '0.72rem',
                                   opacity: 0.85,
                                   fontStyle: msg.replyTo.isDeleted ? 'italic' : 'normal',
-                                  maxWidth: 260
+                                  maxWidth: '100%'
                                 }}
                               >
                                 {getMessagePreviewText(msg.replyTo)}
@@ -1729,7 +1752,7 @@ export default function Messages() {
                             <>
                               {/* Attachments */}
                               {attachments.length > 0 && (
-                                <Stack spacing={0.75} sx={{ mb: showText ? 0.75 : 0 }}>
+                                <Stack spacing={0.75} sx={{ mb: showText ? 0.75 : 0, maxWidth: '100%' }}>
                                   {attachments.map((att) => (
                                     <MessageAttachmentView
                                       key={att._id}
@@ -1749,7 +1772,11 @@ export default function Messages() {
                               {showText && (
                                 <Typography
                                   variant="body2"
-                                  sx={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+                                  sx={{
+                                    whiteSpace: 'pre-wrap',
+                                    wordBreak: 'break-word',
+                                    overflowWrap: 'anywhere'
+                                  }}
                                 >
                                   {msg.text}
                                 </Typography>
@@ -1765,7 +1792,9 @@ export default function Messages() {
                               textAlign: 'right',
                               opacity: 0.75,
                               fontSize: '0.66rem',
-                              mt: 0.3
+                              lineHeight: 1.2,
+                              whiteSpace: 'nowrap',
+                              mt: 0.35
                             }}
                           >
                             {msg.editedAt ? '(edited) ' : ''}
@@ -1773,24 +1802,36 @@ export default function Messages() {
                           </Typography>
                         </Paper>
 
-                        {/* Hover Quick Actions + Touch-Friendly More Menu */}
+                        {/* More Button Hugs Bubble; Quick Actions Fade In Without Shifting Layout */}
                         <Stack
-                          direction="row"
+                          direction={isMine ? 'row-reverse' : 'row'}
                           spacing={0.15}
                           alignItems="center"
                           sx={{
                             flexShrink: 0,
-                            opacity: isHovered || isActionOpen || isReactOpen ? 1 : 0.45,
+                            opacity: showQuickActions ? 1 : 0.45,
                             transition: 'opacity 0.15s ease'
                           }}
                         >
+                          <Tooltip title="More">
+                            <IconButton
+                              size="small"
+                              sx={{ p: 0.35 }}
+                              onClick={(e) =>
+                                setActionMenu({ anchorEl: e.currentTarget, message: msg })
+                              }
+                            >
+                              <MoreVert sx={{ fontSize: 16 }} />
+                            </IconButton>
+                          </Tooltip>
+
                           <Box
                             sx={{
-                              display: {
-                                xs: 'none',
-                                sm: isHovered || isReactOpen ? 'flex' : 'none'
-                              },
-                              alignItems: 'center'
+                              display: { xs: 'none', sm: 'flex' },
+                              flexDirection: isMine ? 'row-reverse' : 'row',
+                              alignItems: 'center',
+                              visibility: showQuickActions ? 'visible' : 'hidden',
+                              pointerEvents: showQuickActions ? 'auto' : 'none'
                             }}
                           >
                             <Tooltip title="React">
@@ -1840,18 +1881,6 @@ export default function Messages() {
                               </Tooltip>
                             )}
                           </Box>
-
-                          <Tooltip title="More">
-                            <IconButton
-                              size="small"
-                              sx={{ p: 0.35 }}
-                              onClick={(e) =>
-                                setActionMenu({ anchorEl: e.currentTarget, message: msg })
-                              }
-                            >
-                              <MoreVert sx={{ fontSize: 16 }} />
-                            </IconButton>
-                          </Tooltip>
                         </Stack>
                       </Box>
 
@@ -2164,7 +2193,7 @@ export default function Messages() {
         )}
       </Box>
 
-      {/* Message Context Menu (works smoothly on both desktop & touch) */}
+      {/* Message Context Menu */}
       <Menu
         anchorEl={actionMenu.anchorEl}
         open={Boolean(actionMenu.anchorEl && actionMenu.message)}
@@ -2231,7 +2260,7 @@ export default function Messages() {
           )}
       </Menu>
 
-      {/* Composer Emoji Picker (stays open so users can add multiple emojis) */}
+      {/* Composer Emoji Picker */}
       <EmojiPickerPopover
         anchorEl={composerEmojiAnchor}
         open={Boolean(composerEmojiAnchor)}

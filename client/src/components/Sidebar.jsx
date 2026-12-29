@@ -117,7 +117,11 @@ export default function Sidebar({ open, setOpen }) {
 
     try {
       const decoded = jwtDecode(token);
-      setName(decoded.name || decoded.userName || 'User');
+      setName(
+        [decoded.firstName, decoded.lastName].filter(Boolean).join(' ') ||
+        decoded.userName ||
+        'User'
+      );
       setEmail(decoded.email || decoded.userEmail || '');
     } catch (error) {
       console.error('Failed to decode token:', error);

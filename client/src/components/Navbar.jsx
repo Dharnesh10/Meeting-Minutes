@@ -58,8 +58,8 @@ useEffect(() => {
     // Log this specifically to see what's inside during the render
 
     // Match the key from your console log exactly
-    if (decoded.fullName) {
-      setName(decoded.fullName);
+    if (decoded.firstName) {
+      setName(decoded.firstName);
     } else if (decoded.firstName) {
       setName(`${decoded.firstName} ${decoded.lastName || ''}`.trim());
     }

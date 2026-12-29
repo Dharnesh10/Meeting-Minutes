@@ -386,8 +386,8 @@ router.post('/', authMiddleware, async (req, res) => {
     // Get user details
     const user = await User.findById(req.user.id).populate('department');
     
-    // Combine date + time
-    const meeting_datetime = new Date(`${meeting_date}T${meeting_time}:00`);
+   // Combine date + time explicitly in IST (UTC+05:30)
+    const meeting_datetime = new Date(`${meeting_date}T${meeting_time}:00+05:30`);
 
     // Validate future datetime
     if (meeting_datetime < new Date()) {
@@ -657,7 +657,7 @@ router.put('/:id', authMiddleware, async (req, res) => {
     let meeting_end_datetime = meeting.meeting_end_datetime;
 
     if (meeting_date && meeting_time) {
-      meeting_datetime = new Date(`${meeting_date}T${meeting_time}:00`);
+      meeting_datetime = new Date(`${meeting_date}T${meeting_time}:00+05:30`);
       meeting.meeting_datetime = meeting_datetime;
     }
 

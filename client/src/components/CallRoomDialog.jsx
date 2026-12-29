@@ -1156,9 +1156,9 @@ import {
   FiberManualRecord
 } from '@mui/icons-material';
 
-const DEFAULT_JITSI_DOMAIN = (import.meta.env.VITE_JITSI_DOMAIN || 'meet.jit.si')
-  .replace(/^https?:\/\//i, '')
-  .replace(/\/+$/, '');
+// const DEFAULT_JITSI_DOMAIN = (import.meta.env.VITE_JITSI_DOMAIN || 'meet.jit.si')
+//   .replace(/^https?:\/\//i, '')
+//   .replace(/\/+$/, '');
 
 function formatDuration(totalSeconds = 0) {
   const hrs = Math.floor(totalSeconds / 3600);
@@ -1202,8 +1202,34 @@ function getParticipantStatusMeta(status) {
 //   return `https://${domain}/${encodeURIComponent(roomName)}#${hashParts.join('&')}`;
 // }
 
-    function buildMeetRoomUrl(domain, roomName) {
-  return `https://${domain}/${encodeURIComponent(roomName)}`;
+const DEFAULT_JITSI_DOMAIN = 'meet.jit.si';
+
+function normalizeJitsiDomain(domain) {
+  const value = String(domain || DEFAULT_JITSI_DOMAIN).trim();
+
+  try {
+    const parsed = new URL(
+      value.startsWith('http') ? value : `https://${value}`
+    );
+
+    return parsed.hostname;
+  } catch {
+    return DEFAULT_JITSI_DOMAIN;
+  }
+}
+
+const JITSI_DOMAIN = normalizeJitsiDomain(
+  import.meta.env.VITE_JITSI_DOMAIN
+);
+
+function buildMeetRoomUrl(roomName) {
+  const room = String(roomName || '').trim();
+
+  if (!room) {
+    throw new Error('Meeting room name is missing.');
+  }
+
+  return `https://${JITSI_DOMAIN}/${encodeURIComponent(room)}`;
 }
 
 export default function CallRoomDialog({

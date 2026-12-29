@@ -5,6 +5,83 @@ const { Conversation } = require('../models/conversation');
 const { Message } = require('../models/message');
 const { User } = require('../models/user');
 const { Department } = require('../models/department');
+const path = require('path');
+const multer = require('multer');
+const { MessageAttachment } = require('../models/messageAttachment');
+
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB (safely below MongoDB's 16 MB doc limit)
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_FILE_SIZE_BYTES }
+});
+
+const SAFE_INLINE_IMAGES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/gif',
+  'image/webp'
+]);
+
+function normalizeMimeType(mimeType = '') {
+  return mimeType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+}
+
+function getAttachmentCategory(mimeType = '', isVoiceNote = false) {
+  if (isVoiceNote) return 'audio';
+  const base = normalizeMimeType(mimeType);
+  if (SAFE_INLINE_IMAGES.has(base)) return 'image';
+  if (base.startsWith('audio/')) return 'audio';
+  return 'file';
+}
+
+function getFallbackMessageText(category, originalName, isVoiceNote) {
+  if (isVoiceNote) return '🎤 Voice message';
+  if (category === 'image') return `📷 ${originalName}`;
+  if (category === 'audio') return `🎵 ${originalName}`;
+  return `📎 ${originalName}`;
+}
+
+function sanitizeFileName(name = 'file') {
+  return path.basename(name).replace(/[\r\n"]/g, '_').slice(0, 200) || 'file';
+}
+
+function handleSingleUpload(req, res, next) {
+  upload.single('file')(req, res, (err) => {
+    if (!err) return next();
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(400).send({ message: 'File exceeds the 10 MB size limit' });
+    }
+    return res.status(400).send({ message: err.message || 'Invalid file upload' });
+  });
+}
+
+async function attachFilesToMessages(messages) {
+  if (!messages.length) return [];
+
+  const messageIds = messages.map((m) => m._id);
+  const allAttachments = await MessageAttachment.find({
+    message: { $in: messageIds }
+  })
+    .select('-data')
+    .lean();
+
+  const byMessage = new Map();
+  for (const att of allAttachments) {
+    const key = String(att.message);
+    if (!byMessage.has(key)) byMessage.set(key, []);
+    byMessage.get(key).push(att);
+  }
+
+  return messages.map((msg) => {
+    const plain = typeof msg.toObject === 'function' ? msg.toObject() : msg;
+    return {
+      ...plain,
+      attachments: byMessage.get(String(plain._id)) || []
+    };
+  });
+}
 
 const USER_SELECT = 'firstName lastName email facultyId role department';
 
@@ -331,6 +408,7 @@ router.delete('/conversations/:id', authMiddleware, async (req, res) => {
       return res.status(403).send({ message: 'Only the group admin can delete this group' });
     }
 
+    await MessageAttachment.deleteMany({ conversation: group._id });
     await Message.deleteMany({ conversation: group._id });
     await group.deleteOne();
 
@@ -359,10 +437,11 @@ router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
     }
 
     const messages = await Message.find({ conversation: req.params.id })
-      .populate('sender', 'firstName lastName email facultyId')
-      .sort({ createdAt: 1 });
+    .populate('sender', 'firstName lastName email facultyId')
+    .sort({ createdAt: 1 });
 
-    return res.status(200).send(messages);
+    const enrichedMessages = await attachFilesToMessages(messages);
+    return res.status(200).send(enrichedMessages);
   } catch (err) {
     console.error('Fetch messages error:', err);
     return res.status(500).send({ message: 'Failed to load messages' });
@@ -405,6 +484,116 @@ router.post('/conversations/:id/messages', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error('Send message error:', err);
     return res.status(500).send({ message: 'Failed to send message' });
+  }
+});
+
+// 10. Upload any file, image, or voice note to a conversation
+router.post(
+  '/conversations/:id/messages/attachment',
+  authMiddleware,
+  handleSingleUpload,
+  async (req, res) => {
+    try {
+      const currentUserId = getUserId(req);
+
+      if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).send({ message: 'Invalid conversation ID' });
+      }
+      if (!req.file) {
+        return res.status(400).send({ message: 'No file uploaded' });
+      }
+
+      const conversation = await Conversation.findById(req.params.id);
+      if (!conversation) {
+        return res.status(404).send({ message: 'Conversation not found' });
+      }
+      if (!conversation.participants.some((p) => p.toString() === currentUserId)) {
+        return res.status(403).send({ message: 'Access denied' });
+      }
+
+      const originalName = sanitizeFileName(req.file.originalname);
+      const mimeType = normalizeMimeType(req.file.mimetype);
+      const isVoiceNote = req.body.isVoiceNote === 'true';
+      const category = getAttachmentCategory(mimeType, isVoiceNote);
+      const parsedDuration = Number(req.body.duration);
+      const duration = Number.isFinite(parsedDuration) && parsedDuration > 0
+        ? Math.round(parsedDuration)
+        : undefined;
+
+      const caption = typeof req.body.caption === 'string' ? req.body.caption.trim() : '';
+      const messageText = caption || getFallbackMessageText(category, originalName, isVoiceNote);
+
+      const message = new Message({
+        conversation: req.params.id,
+        sender: currentUserId,
+        text: messageText
+      });
+      await message.save();
+
+      const attachment = new MessageAttachment({
+        conversation: req.params.id,
+        message: message._id,
+        originalName,
+        mimeType,
+        size: req.file.size,
+        category,
+        duration,
+        data: req.file.buffer
+      });
+      await attachment.save();
+
+      conversation.lastMessage = message._id;
+      await conversation.save();
+
+      await message.populate('sender', 'firstName lastName email facultyId');
+
+      const { data: _omit, ...attachmentMeta } = attachment.toObject();
+      return res.status(201).send({
+        ...message.toObject(),
+        attachments: [attachmentMeta]
+      });
+    } catch (err) {
+      console.error('Upload attachment error:', err);
+      return res.status(500).send({ message: 'Failed to upload attachment' });
+    }
+  }
+);
+
+// 11. Download / stream an attachment (participant check required)
+router.get('/attachments/:attachmentId', authMiddleware, async (req, res) => {
+  try {
+    const currentUserId = getUserId(req);
+
+    if (!mongoose.isValidObjectId(req.params.attachmentId)) {
+      return res.status(400).send({ message: 'Invalid attachment ID' });
+    }
+
+    const attachment = await MessageAttachment.findById(req.params.attachmentId);
+    if (!attachment) {
+      return res.status(404).send({ message: 'Attachment not found' });
+    }
+
+    const conversation = await Conversation.findById(attachment.conversation);
+    if (!conversation || !conversation.participants.some((p) => p.toString() === currentUserId)) {
+      return res.status(403).send({ message: 'Access denied' });
+    }
+
+    const asciiName = attachment.originalName.replace(/[^\x20-\x7E]|["\\]/g, '_');
+    const encodedName = encodeURIComponent(attachment.originalName);
+    const disposition =
+      attachment.category === 'image' || attachment.category === 'audio' ? 'inline' : 'attachment';
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', attachment.mimeType || 'application/octet-stream');
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="${asciiName}"; filename*=UTF-8''${encodedName}`
+    );
+
+    return res.status(200).send(attachment.data);
+  } catch (err) {
+    console.error('Fetch attachment error:', err);
+    return res.status(500).send({ message: 'Failed to load attachment' });
   }
 });
 

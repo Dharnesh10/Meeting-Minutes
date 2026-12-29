@@ -673,7 +673,8 @@ export default function MessageSidebar({
 
           <TextField
             fullWidth
-            label="Group Name *"
+            size="small"
+            placeholder="Group Name *"
             value={groupName}
             onChange={(e) => setGroupName(e.target.value)}
             sx={{ 

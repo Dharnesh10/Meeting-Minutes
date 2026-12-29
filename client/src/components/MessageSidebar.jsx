@@ -676,7 +676,12 @@ export default function MessageSidebar({
             label="Group Name *"
             value={groupName}
             onChange={(e) => setGroupName(e.target.value)}
-            sx={{ mb: 2 }}
+            sx={{ 
+              mb: 2,
+              '& input::placeholder': { fontSize: '11px !important' },
+              '& input::-webkit-input-placeholder': { fontSize: '11px !important' },
+              '& .MuiOutlinedInput-input::placeholder': { fontSize: '11px !important' }
+             }}
           />
 
           <TextField

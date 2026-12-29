@@ -434,7 +434,8 @@ router.get('/:meetingId/poll', authMiddleware, async (req, res) => {
     }).select('_id');
 
     const meeting = await ScheduledMeeting.findById(req.params.meetingId)
-      .select('currentScribe meetingStarted meetingEnded status');
+  .select('currentScribe meetingStarted meetingEnded status')
+  .populate('currentScribe', 'firstName lastName email');
 
     res.status(200).send({
       updates,

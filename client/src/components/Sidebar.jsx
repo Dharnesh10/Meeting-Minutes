@@ -120,7 +120,7 @@ export default function Sidebar({ open, setOpen }) {
       setName(
         [decoded.firstName, decoded.lastName].filter(Boolean).join(' ') ||
         decoded.userName ||
-        'User'
+        'Userrrr'
       );
       setEmail(decoded.email || decoded.userEmail || '');
     } catch (error) {

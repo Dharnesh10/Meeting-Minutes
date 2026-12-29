@@ -42,6 +42,30 @@ export default function PendingApprovals() {
 
   const token = localStorage.getItem('token');
 
+  // useEffect(() => {
+  //   fetchPendingMeetings();
+  // }, []);
+
+  // const fetchPendingMeetings = async () => {
+  //   setLoading(true);
+  //   try {
+  //     // Assuming your API supports a status filter
+  //     const res = await fetch(`${API_CONFIG.baseURL}/meetings?status=pending_approval`, {
+  //       headers: { Authorization: `Bearer ${token}` },
+  //     });
+  //     if (res.ok) {
+  //       const data = await res.json();
+  //       setMeetings(data);
+  //     } else {
+  //       setError('Failed to fetch pending approvals');
+  //     }
+  //   } catch (err) {
+  //     setError('Connection error');
+  //   } finally {
+  //     setLoading(false);
+  //   }
+  // };
+
   useEffect(() => {
     fetchPendingMeetings();
   }, []);
@@ -49,10 +73,12 @@ export default function PendingApprovals() {
   const fetchPendingMeetings = async () => {
     setLoading(true);
     try {
-      // Assuming your API supports a status filter
-      const res = await fetch(`${API_CONFIG.baseURL}/meetings?status=pending_approval`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await fetch(
+        `${API_CONFIG.baseURL}/meetings?role=pending_approval&status=pending_approval`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
       if (res.ok) {
         const data = await res.json();
         setMeetings(data);

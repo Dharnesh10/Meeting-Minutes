@@ -117,10 +117,11 @@ export default function Sidebar({ open, setOpen }) {
 
     try {
       const decoded = jwtDecode(token);
+      console.log(decoded)
       setName(
         [decoded.firstName, decoded.lastName].filter(Boolean).join(' ') ||
         decoded.userName ||
-        'Userrrr'
+        'User'
       );
       setEmail(decoded.email || decoded.userEmail || '');
     } catch (error) {

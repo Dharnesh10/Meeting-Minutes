@@ -1156,9 +1156,9 @@ import {
   FiberManualRecord
 } from '@mui/icons-material';
 
-// const DEFAULT_JITSI_DOMAIN = (import.meta.env.VITE_JITSI_DOMAIN || 'meet.jit.si')
-//   .replace(/^https?:\/\//i, '')
-//   .replace(/\/+$/, '');
+const DEFAULT_JITSI_DOMAIN = (import.meta.env.VITE_JITSI_DOMAIN || 'meet.jit.si')
+  .replace(/^https?:\/\//i, '')
+  .replace(/\/+$/, '');
 
 function formatDuration(totalSeconds = 0) {
   const hrs = Math.floor(totalSeconds / 3600);
@@ -1187,49 +1187,19 @@ function getParticipantStatusMeta(status) {
   }
 }
 
-// function buildMeetRoomUrl(domain, roomName, { startVideoMuted = false, displayName = '' } = {}) {
-//   const hashParts = [
-//     'config.prejoinPageEnabled=false',
-//     'config.disableDeepLinking=true',
-//     'config.startWithAudioMuted=false',
-//     `config.startWithVideoMuted=${startVideoMuted ? 'true' : 'false'}`
-//   ];
+function buildMeetRoomUrl(domain, roomName, { startVideoMuted = false, displayName = '' } = {}) {
+  const hashParts = [
+    'config.prejoinPageEnabled=false',
+    'config.disableDeepLinking=true',
+    'config.startWithAudioMuted=false',
+    `config.startWithVideoMuted=${startVideoMuted ? 'true' : 'false'}`
+  ];
 
-//   if (displayName) {
-//     hashParts.push(`userInfo.displayName=${encodeURIComponent(JSON.stringify(displayName))}`);
-//   }
-
-//   return `https://${domain}/${encodeURIComponent(roomName)}#${hashParts.join('&')}`;
-// }
-
-const DEFAULT_JITSI_DOMAIN = 'meet.jit.si';
-
-function normalizeJitsiDomain(domain) {
-  const value = String(domain || DEFAULT_JITSI_DOMAIN).trim();
-
-  try {
-    const parsed = new URL(
-      value.startsWith('http') ? value : `https://${value}`
-    );
-
-    return parsed.hostname;
-  } catch {
-    return DEFAULT_JITSI_DOMAIN;
-  }
-}
-
-const JITSI_DOMAIN = normalizeJitsiDomain(
-  import.meta.env.VITE_JITSI_DOMAIN
-);
-
-function buildMeetRoomUrl(roomName) {
-  const room = String(roomName || '').trim();
-
-  if (!room) {
-    throw new Error('Meeting room name is missing.');
+  if (displayName) {
+    hashParts.push(`userInfo.displayName=${encodeURIComponent(JSON.stringify(displayName))}`);
   }
 
-  return `https://${JITSI_DOMAIN}/${encodeURIComponent(room)}`;
+  return `https://${domain}/${encodeURIComponent(roomName)}#${hashParts.join('&')}`;
 }
 
 export default function CallRoomDialog({

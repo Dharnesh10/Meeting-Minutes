@@ -348,41 +348,38 @@ const handleSubmit = async (e) => {
   }
 
   try {
-    // ✅ FIX: Create local datetime without timezone conversion
-    const localDateTime = new Date(`${formData.meeting_date}T${formData.meeting_time}:00`);
-    
-    // ✅ FIX: Get date/time components in local timezone
-    const year = localDateTime.getFullYear();
-    const month = String(localDateTime.getMonth() + 1).padStart(2, '0');
-    const day = String(localDateTime.getDate()).padStart(2, '0');
-    const hours = String(localDateTime.getHours()).padStart(2, '0');
-    const minutes = String(localDateTime.getMinutes()).padStart(2, '0');
-    
-    // ✅ FIX: Send as separate date and time strings (no timezone conversion)
-    const meeting_date = `${year}-${month}-${day}`;
-    const meeting_time = `${hours}:${minutes}`;
+  // ✅ FIX: Preserve local timezone
+  const localDateTime = new Date(`${formData.meeting_date}T${formData.meeting_time}:00`);
+  
+  // ✅ Extract components in local timezone
+  const year = localDateTime.getFullYear();
+  const month = String(localDateTime.getMonth() + 1).padStart(2, '0');
+  const day = String(localDateTime.getDate()).padStart(2, '0');
+  const hours = String(localDateTime.getHours()).padStart(2, '0');
+  const minutes = String(localDateTime.getMinutes()).padStart(2, '0');
+  
+  const meeting_date = `${year}-${month}-${day}`;
+  const meeting_time = `${hours}:${minutes}`;
 
-    console.log('📅 Creating meeting:');
-    console.log('   Input date:', formData.meeting_date);
-    console.log('   Input time:', formData.meeting_time);
-    console.log('   Sending date:', meeting_date);
-    console.log('   Sending time:', meeting_time);
+  console.log('📅 Creating meeting - Input:', formData.meeting_time, '→ Sending:', meeting_time);
 
-    const payload = {
-      meeting_name: formData.meeting_name,
-      meeting_description: formData.meeting_description,
-      meeting_date: meeting_date,  // ✅ Use fixed date
-      meeting_time: meeting_time,  // ✅ Use fixed time
-      meeting_duration: formData.meeting_duration,
-      venue: formData.venue,
-      meetingType: formData.meetingType,
-      priority: formData.priority,
-      attendees: formData.selectedUsers.map(u => u._id || u.id).filter(Boolean),
-      departments: formData.selectedDepartments,
-      agenda: formData.agenda.filter(a => a.title),
-      isFollowup: isFollowupMode,
-      parentMeetingId: followupMeetingId || null
-    };
+  const payload = {
+    meeting_name: formData.meeting_name,
+    meeting_description: formData.meeting_description,
+    meeting_date: meeting_date,  // ✅ FIXED
+    meeting_time: meeting_time,  // ✅ FIXED
+    meeting_duration: formData.meeting_duration,
+    venue: formData.venue,
+    meetingType: formData.meetingType,
+    priority: formData.priority,
+    attendees: formData.selectedUsers.map(u => u._id || u.id).filter(Boolean),
+    departments: formData.selectedDepartments,
+    agenda: formData.agenda.filter(a => a.title),
+    isFollowup: isFollowupMode,
+    parentMeetingId: followupMeetingId || null
+  };
+
+  // ... rest of your submit code (fetch call, etc.)
 
     const url = isEditMode 
       ? `${API_CONFIG.baseURL}/meetings/${id}`

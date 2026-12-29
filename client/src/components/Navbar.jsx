@@ -227,7 +227,7 @@ useEffect(() => {
   </Tooltip>
 
   <Tooltip title="Messages">
-    <IconButton color="inherit" size="small">
+    <IconButton color="inherit" size="small" onClick={() => navigate('/messages')}>
       <ChatBubbleOutline fontSize="small" />
     </IconButton>
   </Tooltip>

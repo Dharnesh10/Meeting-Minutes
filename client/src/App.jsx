@@ -13,6 +13,7 @@ import RejectedMeetings from './pages/RejectedMeetings';
 import Calendar from './components/Calendar';
 import Login from './components/Login'; // Ensure this component exists
 import PendingApprovals from './pages/PendingApprovals';
+import Messages from './pages/Messages'; //from 2027
 import './App.css';
 
 function AppContent() {
@@ -115,6 +116,7 @@ function AppContent() {
             <Route path="/rejected-meetings" element={<RejectedMeetings />} />
             <Route path="/calendar" element={<Calendar />} />
             <Route path='pending-approvals' element={<PendingApprovals />} />
+            <Route path="/messages" element={<Messages />} />
             
             {/* Catch-all to redirect back home if path doesn't exist */}
             <Route path="*" element={<Home type="all" />} />

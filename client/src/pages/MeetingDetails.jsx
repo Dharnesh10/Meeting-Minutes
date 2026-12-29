@@ -199,21 +199,17 @@ export default function MeetingDetails() {
   };
 
   const startHeartbeat = () => {
-    const sendHeartbeat = async () => {
-      try {
-        const res = await fetch(`${API_CONFIG.baseURL}/attendance/${meetingId}/heartbeat`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!res.ok) {
-          console.error('Heartbeat failed:', res.status, await res.text());
-        }
-      } catch (err) {
-        console.error('Heartbeat error:', err);
-      }
-    };
+  const sendHeartbeat = async () => {
+    try {
+      await fetch(`${API_CONFIG.baseURL}/attendance/${meetingId}/heartbeat`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+    } catch (err) {
+      console.error('Heartbeat error:', err);
+    }
+  };
 
-  // Send immediately on mount instead of waiting 5s
   sendHeartbeat();
   heartbeatInterval.current = setInterval(sendHeartbeat, 5000);
 };
@@ -579,7 +575,7 @@ useEffect(() => {
     );
   }
 
-  const onlineCount = attendance.filter(a => a.isOnline).length;
+  const onlineCount = attendance.filter(a => a.isCurrentlyActive).length;
 
   return (
     <Box sx={{ p: 3, maxWidth: 1400, mx: 'auto' }}>
@@ -978,7 +974,7 @@ useEffect(() => {
                         </Stack>
                       </TableCell>
                       <TableCell>
-                        {att.isOnline ? (
+                        {att.isCurrentlyActive ? (
                           <Chip
                             label="Online"
                             color="success"

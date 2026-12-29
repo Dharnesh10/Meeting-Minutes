@@ -31,7 +31,10 @@ import {
   EventNote,
   ExpandLess,
   ExpandMore,
-  Circle
+  Circle,
+  ChatBubbleOutline,
+  Schedule,
+  CheckCircle
 } from '@mui/icons-material';
 import API_CONFIG from '../config/api';
 
@@ -161,12 +164,13 @@ React.useEffect(() => {
   const menuItems = [
     { text: 'Create Meeting', icon: <Add />, path: '/create-meeting' },
     { text: 'Home', icon: <Home />, path: '/' },
-    { 
-      text: 'My Meetings', 
-      icon: <EventNote />, 
+    { text: 'Messages', icon: <ChatBubbleOutline />, path: '/messages' },
+    {
+      text: 'My Meetings',
+      icon: <EventNote />,
       submenu: [
-        { text: 'Scheduled', path: '/my-meetings/scheduled' },
-        { text: 'Completed', path: '/my-meetings/completed' },
+        { text: 'Scheduled', icon: <Schedule sx={{ fontSize: 18 }} />, path: '/my-meetings/scheduled' },
+        { text: 'Completed', icon: <CheckCircle sx={{ fontSize: 18 }} />, path: '/my-meetings/completed' },
       ]
     },
     { text: 'Rejected', icon: <Block />, path: '/rejected-meetings' },
@@ -241,7 +245,7 @@ React.useEffect(() => {
                            '& .MuiListItemIcon-root': { color: isActive(subItem.path) ? 'primary.main' : 'inherit' }
                         }}
                       >
-                         <ListItemIcon sx={{ minWidth: 30 }}><Circle sx={{ fontSize: 6 }} /></ListItemIcon>
+                         <ListItemIcon sx={{ minWidth: 34 }}>{subItem.icon}</ListItemIcon>
                          <ListItemText primary={subItem.text} primaryTypographyProps={{ fontSize: '0.85rem' }} />
                       </NestedListItemButton>
                     ))}

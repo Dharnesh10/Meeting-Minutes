@@ -373,19 +373,31 @@ export default function Messages() {
 
               {selectedConversation.isGroup && (
                 <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<Settings />}
-                  onClick={() => {
+                    size="small"
+                    variant="outlined"
+                    startIcon={<Settings sx={{ fontSize: '15px !important' }} />}
+                    onClick={() => {
                     setGroupActionError('');
                     setMemberSearch('');
                     setManageDialogOpen(true);
-                  }}
-                  sx={{ flexShrink: 0 }}
+                    }}
+                    sx={{
+                    flexShrink: 0,
+                    px: 1.25,
+                    py: 0.4,
+                    minWidth: 'auto',
+                    fontSize: '0.75rem',
+                    lineHeight: 1.3,
+                    borderRadius: 1.5,
+                    '& .MuiButton-startIcon': {
+                        mr: 0.5,
+                        ml: -0.25,
+                    },
+                    }}
                 >
-                  Manage Group
+                    Settings
                 </Button>
-              )}
+                )}
             </Box>
 
             {pageError && (
@@ -515,15 +527,20 @@ export default function Messages() {
                   Add Member
                 </Typography>
                 <TextField
-                  fullWidth
-                  size="small"
-                  placeholder="Search by name, email, faculty ID, department..."
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  InputProps={{
-                    endAdornment: memberSearching ? <CircularProgress size={16} /> : null
-                  }}
-                />
+                    fullWidth
+                    size="small"
+                    placeholder="Search by name, email, faculty ID, department..."
+                    value={memberSearch}
+                    onChange={(e) => setMemberSearch(e.target.value)}
+                    InputProps={{
+                        endAdornment: memberSearching ? <CircularProgress size={16} /> : null
+                    }}
+                    sx={{
+                        '& .MuiInputBase-input::placeholder': {
+                        fontSize: '0.78rem',
+                        },
+                    }}
+                    />
                 <Paper variant="outlined" sx={{ mt: 1, maxHeight: 170, overflowY: 'auto' }}>
                   {!memberSearching && memberResults.length === 0 ? (
                     <Typography variant="body2" color="text.secondary" sx={{ p: 1.5, textAlign: 'center' }}>

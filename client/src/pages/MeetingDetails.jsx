@@ -199,18 +199,24 @@ export default function MeetingDetails() {
   };
 
   const startHeartbeat = () => {
-    // Send heartbeat every 5 seconds to mark user as online
-    heartbeatInterval.current = setInterval(async () => {
+    const sendHeartbeat = async () => {
       try {
-        await fetch(`${API_CONFIG.baseURL}/attendance/${meetingId}/heartbeat`, {
+        const res = await fetch(`${API_CONFIG.baseURL}/attendance/${meetingId}/heartbeat`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` }
         });
+        if (!res.ok) {
+          console.error('Heartbeat failed:', res.status, await res.text());
+        }
       } catch (err) {
         console.error('Heartbeat error:', err);
       }
-    }, 5000);
-  };
+    };
+
+  // Send immediately on mount instead of waiting 5s
+  sendHeartbeat();
+  heartbeatInterval.current = setInterval(sendHeartbeat, 5000);
+};
 
   const stopHeartbeat = async () => {
     if (heartbeatInterval.current) {

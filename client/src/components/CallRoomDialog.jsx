@@ -1187,19 +1187,23 @@ function getParticipantStatusMeta(status) {
   }
 }
 
-function buildMeetRoomUrl(domain, roomName, { startVideoMuted = false, displayName = '' } = {}) {
-  const hashParts = [
-    'config.prejoinPageEnabled=false',
-    'config.disableDeepLinking=true',
-    'config.startWithAudioMuted=false',
-    `config.startWithVideoMuted=${startVideoMuted ? 'true' : 'false'}`
-  ];
+// function buildMeetRoomUrl(domain, roomName, { startVideoMuted = false, displayName = '' } = {}) {
+//   const hashParts = [
+//     'config.prejoinPageEnabled=false',
+//     'config.disableDeepLinking=true',
+//     'config.startWithAudioMuted=false',
+//     `config.startWithVideoMuted=${startVideoMuted ? 'true' : 'false'}`
+//   ];
 
-  if (displayName) {
-    hashParts.push(`userInfo.displayName=${encodeURIComponent(JSON.stringify(displayName))}`);
-  }
+//   if (displayName) {
+//     hashParts.push(`userInfo.displayName=${encodeURIComponent(JSON.stringify(displayName))}`);
+//   }
 
-  return `https://${domain}/${encodeURIComponent(roomName)}#${hashParts.join('&')}`;
+//   return `https://${domain}/${encodeURIComponent(roomName)}#${hashParts.join('&')}`;
+// }
+
+    function buildMeetRoomUrl(domain, roomName) {
+  return `https://${domain}/${encodeURIComponent(roomName)}`;
 }
 
 export default function CallRoomDialog({

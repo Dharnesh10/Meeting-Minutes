@@ -11,7 +11,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.daily.co; frame-src 'self' https://*.daily.co; connect-src 'self' https: wss: https://*.daily.co wss://*.daily.co; media-src 'self' blob: https://*.daily.co; img-src 'self' data: blob: https://*.daily.co;"
+          "value": "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.daily.co; style-src 'self' 'unsafe-inline' https:; font-src 'self' https: data:; frame-src 'self' https://*.daily.co; connect-src 'self' https: wss: https://*.daily.co wss://*.daily.co; media-src 'self' blob: https://*.daily.co; img-src 'self' data: blob: https://*.daily.co;"
         },
         {
           "key": "Permissions-Policy",

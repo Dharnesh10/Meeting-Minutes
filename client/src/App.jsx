@@ -1,8 +1,17 @@
+// client/src/App.jsx
 import React, { useState, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom';
-import { Box, useMediaQuery, CssBaseline } from '@mui/material';
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  useNavigate,
+  useLocation
+} from 'react-router-dom';
+import { Box, useMediaQuery } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import ThemeProvider, { useThemeToggle } from './components/ThemeProvider';
+import SeasonalBackground from './components/SeasonalBackground';
 import { CallProvider } from './context/CallContext';
 import Sidebar from './components/Sidebar';
 import Navbar from './components/Navbar';
@@ -23,62 +32,70 @@ function AppContent() {
   const location = useLocation();
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
 
-  // Sidebar state
   const [sidebarOpen, setSidebarOpen] = useState(!isMobile);
   const { toggleTheme, mode } = useThemeToggle();
 
-  const token = localStorage.getItem('token');
+  let token = null;
+  try {
+    token = localStorage.getItem('token');
+  } catch {
+    token = null;
+  }
+
   const isLoginPage = location.pathname === '/login';
 
-  // 1. Auth Guard: Redirect to login if no token is found
   useEffect(() => {
     if (!token && !isLoginPage) {
-      navigate('/login');
-    }
-    // If user is already logged in and tries to go to /login, send them home
-    if (token && isLoginPage) {
-      navigate('/');
+      navigate('/login', { replace: true });
+    } else if (token && isLoginPage) {
+      navigate('/', { replace: true });
     }
   }, [token, navigate, isLoginPage]);
 
-  // 2. Responsive Sidebar: Auto-close on mobile
   useEffect(() => {
-    if (isMobile) {
-      setSidebarOpen(false);
-    } else {
-      setSidebarOpen(true);
-    }
+    setSidebarOpen(!isMobile);
   }, [isMobile]);
 
-  // 3. Layout Logic: If it's the login page, don't show Sidebar or Navbar
   if (isLoginPage) {
     return (
-      <Routes>
-        <Route path="/login" element={<Login />} />
-      </Routes>
+      <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+        <Routes>
+          <Route path="/login" element={<Login />} />
+        </Routes>
+      </Box>
     );
   }
 
-  return (
-    <Box sx={{ display: 'flex', minHeight: '100vh', overflow: 'hidden' }}>
-      <CssBaseline />
+  if (!token) {
+    return null;
+  }
 
-      {/* Sidebar handles its own responsive variants */}
+  return (
+    <Box
+      sx={{
+        position: 'relative',
+        display: 'flex',
+        minHeight: '100vh',
+        bgcolor: 'background.default',
+        overflowX: 'clip'
+      }}
+    >
+      {/* Low-opacity seasonal backdrop behind the workspace */}
+      <SeasonalBackground variant="app" />
+
       <Sidebar open={sidebarOpen} setOpen={setSidebarOpen} />
 
       <Box
         component="main"
         sx={{
+          position: 'relative',
+          zIndex: 1,
           flexGrow: 1,
           minWidth: 0,
           minHeight: '100vh',
-          backgroundColor: 'background.default',
+          bgcolor: 'transparent',
           display: 'flex',
-          flexDirection: 'column',
-          transition: theme.transitions.create(['margin', 'width'], {
-            easing: theme.transitions.easing.sharp,
-            duration: theme.transitions.duration.enteringScreen,
-          }),
+          flexDirection: 'column'
         }}
       >
         <Navbar
@@ -88,24 +105,18 @@ function AppContent() {
           isMobile={isMobile}
         />
 
+        <Box sx={{ height: { xs: 64, md: 70 }, flexShrink: 0 }} />
+
         <Box
           sx={{
             flexGrow: 1,
-            pt: { xs: 10, md: 14 }, // Space for fixed Navbar
-            px: {
-              xs: 2,
-              md: sidebarOpen ? 3 : 18 // Dynamic padding requested
-            },
-            pb: 3,
-            overflowY: 'auto',
-            transition: theme.transitions.create(['padding'], {
-              easing: theme.transitions.easing.sharp,
-              duration: theme.transitions.duration.enteringScreen,
-            }),
+            minWidth: 0,
+            px: { xs: 2, sm: 2.5, md: 3 },
+            py: { xs: 2.5, md: 3 },
+            overflowX: 'clip'
           }}
         >
           <Routes>
-            {/* Authenticated Routes */}
             <Route path="/" element={<Home type="all" />} />
             <Route path="/my-meetings/scheduled" element={<Home type="scheduled" />} />
             <Route path="/my-meetings/completed" element={<Home type="completed" />} />
@@ -116,11 +127,10 @@ function AppContent() {
             <Route path="/tasks" element={<Tasks />} />
             <Route path="/rejected-meetings" element={<RejectedMeetings />} />
             <Route path="/calendar" element={<Calendar />} />
-            <Route path="pending-approvals" element={<PendingApprovals />} />
+            <Route path="/pending-approvals" element={<PendingApprovals />} />
             <Route path="/messages" element={<Messages />} />
 
-            {/* Catch-all to redirect back home if path doesn't exist */}
-            <Route path="*" element={<Home type="all" />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Box>
       </Box>

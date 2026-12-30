@@ -12,7 +12,7 @@ const { Message } = require('../models/message');
 const { MessageMeta } = require('../models/messageMeta');
 const { CallSession } = require('../models/callSession');
 
-function buildRoomName(rawId) {
+function buildBaseRoomPrefix(rawId) {
   const cleaned = String(rawId || 'room')
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '-')
@@ -23,7 +23,13 @@ function buildRoomName(rawId) {
     .update(String(rawId || 'meetflow'))
     .digest('hex')
     .slice(0, 8);
-  return `mf-${(cleaned || 'room').slice(0, 32)}-${suffix}`;
+  return `mf-${(cleaned || 'room').slice(0, 24)}-${suffix}`;
+}
+
+function buildUniqueRoomName(rawId) {
+  const prefix = buildBaseRoomPrefix(rawId);
+  const nonce = `${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
+  return `${prefix}-${nonce}`;
 }
 
 function upsertParticipant(session, userId, status) {
@@ -75,29 +81,12 @@ router.post('/token', auth, async (req, res) => {
 
     if (!roomId) return res.status(400).json({ message: 'roomId is required' });
 
-    const roomName = buildRoomName(`${roomType}-${roomId}`);
     const userName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email;
     const roomAdmin = Boolean(
       isOwner || ['admin', 'hod'].includes(String(user.role || '').toLowerCase())
     );
 
-    const at = new AccessToken(apiKey, apiSecret, {
-      identity: userId,
-      name: userName,
-      ttl: '4h'
-    });
-
-    at.addGrant({
-      roomJoin: true,
-      room: roomName,
-      canPublish: true,
-      canSubscribe: true,
-      canPublishData: true,
-      roomAdmin
-    });
-
-    const token = await at.toJwt();
-
+    let roomName = buildBaseRoomPrefix(`${roomType}-${roomId}`);
     let callSessionId = null;
 
     if (roomType === 'chat' && mongoose.isValidObjectId(roomId)) {
@@ -109,14 +98,17 @@ router.post('/token', auth, async (req, res) => {
         let session = null;
 
         if (!joiningOnly) {
+          // End any leftover ringing/active sessions for this conversation
           await CallSession.updateMany(
             {
               conversation: conv._id,
-              roomName,
               status: { $in: ['ringing', 'active'] }
             },
             { $set: { status: 'ended', endedAt: new Date() } }
           );
+
+          // Unique roomName per call avoids E11000 on roomName_1 index
+          roomName = buildUniqueRoomName(`${roomType}-${roomId}`);
 
           session = await CallSession.create({
             conversation: conv._id,
@@ -161,22 +153,42 @@ router.post('/token', auth, async (req, res) => {
           conv.lastMessage = msg._id;
           await conv.save();
         } else {
+          // Join the latest active/ringing call session's exact roomName
           session = await CallSession.findOne({
             conversation: conv._id,
-            roomName,
             status: { $in: ['ringing', 'active'] }
           }).sort({ createdAt: -1 });
 
-          if (session) {
-            upsertParticipant(session, userObjectId, 'joined');
-            session.status = 'active';
-            await session.save();
+          if (!session) {
+            return res.status(404).json({ message: 'No active call found for this conversation' });
           }
+
+          roomName = session.roomName;
+          upsertParticipant(session, userObjectId, 'joined');
+          session.status = 'active';
+          await session.save();
         }
 
         callSessionId = session?._id ? String(session._id) : null;
       }
     }
+
+    const at = new AccessToken(apiKey, apiSecret, {
+      identity: userId,
+      name: userName,
+      ttl: '4h'
+    });
+
+    at.addGrant({
+      roomJoin: true,
+      room: roomName,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+      roomAdmin
+    });
+
+    const token = await at.toJwt();
 
     return res.json({
       provider: 'livekit',

@@ -296,6 +296,54 @@ router.post('/decline', auth, async (req, res) => {
   }
 });
 
+// POST /api/calls/leave
+router.post('/leave', auth, async (req, res) => {
+  try {
+    const userId = String(req.user.id || req.user._id);
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+    const userObjectId = new mongoose.Types.ObjectId(userId);
+    const { roomId, roomName, callSessionId } = req.body || {};
+
+    const filter = { status: { $in: ['ringing', 'active'] } };
+    if (callSessionId && mongoose.isValidObjectId(callSessionId)) {
+      filter._id = new mongoose.Types.ObjectId(callSessionId);
+    } else if (roomName) {
+      filter.roomName = roomName;
+      if (roomId && mongoose.isValidObjectId(roomId)) {
+        filter.conversation = new mongoose.Types.ObjectId(roomId);
+      }
+    } else {
+      return res.status(400).json({ message: 'roomName or callSessionId is required' });
+    }
+
+    const session = await CallSession.findOne(filter).sort({ createdAt: -1 });
+    if (!session) return res.json({ ok: true, ended: true, joinedCount: 0 });
+
+    upsertParticipant(session, userObjectId, 'left');
+
+    const joinedCount = (session.participants || []).filter((p) => p.status === 'joined').length;
+    const isDirectChat = (session.participants || []).length <= 2;
+
+    if (joinedCount === 0 && (isDirectChat || session.status === 'ringing')) {
+      session.status = 'ended';
+      session.endedAt = new Date();
+    }
+
+    await session.save();
+
+    return res.json({
+      ok: true,
+      ended: session.status === 'ended',
+      joinedCount
+    });
+  } catch (err) {
+    console.error('[POST /api/calls/leave]', err);
+    return res.status(500).json({ message: err.message || 'Failed to leave call' });
+  }
+});
+
 // POST /api/calls/end
 router.post('/end', auth, async (req, res) => {
   try {

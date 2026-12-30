@@ -1,5 +1,5 @@
 // client/src/context/CallContext.jsx
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useRef } from 'react';
 import API_CONFIG from '../config/api';
 
 const CallContext = createContext(null);
@@ -8,6 +8,12 @@ export function CallProvider({ children }) {
   const [activeCall, setActiveCall] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const activeCallRef = useRef(null);
+
+  const setCallState = useCallback((next) => {
+    activeCallRef.current = next;
+    setActiveCall(next);
+  }, []);
 
   const startCall = useCallback(
     async ({
@@ -40,6 +46,7 @@ export function CallProvider({ children }) {
           roomId,
           roomType,
           roomName: data.roomName,
+          callSessionId: data.callSessionId || null,
           url: data.url,
           token: data.token,
           userName: data.userName,
@@ -47,7 +54,7 @@ export function CallProvider({ children }) {
           title,
           audioOnly: Boolean(audioOnly)
         };
-        setActiveCall(session);
+        setCallState(session);
         return session;
       } catch (err) {
         setError(err.message || 'Unable to start call');
@@ -56,33 +63,63 @@ export function CallProvider({ children }) {
         setLoading(false);
       }
     },
-    []
+    [setCallState]
   );
 
-  const endCall = useCallback(async ({ markEndedOnServer = false } = {}) => {
-    const current = activeCall;
-    setActiveCall(null);
+  const leaveCall = useCallback(async () => {
+    const current = activeCallRef.current;
+    setCallState(null);
     setError('');
 
-    if (markEndedOnServer && current?.roomName) {
+    if (current?.roomType === 'chat' && (current?.callSessionId || current?.roomName)) {
       try {
         const token = localStorage.getItem('token');
-        await fetch(`${API_CONFIG.baseURL}/calls/end`, {
+        await fetch(`${API_CONFIG.baseURL}/calls/leave`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
           body: JSON.stringify({
-            roomId: current.roomType === 'chat' ? current.roomId : undefined,
-            roomName: current.roomName
+            roomId: current.roomId,
+            roomName: current.roomName,
+            callSessionId: current.callSessionId
           })
         });
       } catch {
         // Ignore cleanup errors on disconnect
       }
     }
-  }, [activeCall]);
+  }, [setCallState]);
+
+  const endCall = useCallback(
+    async ({ markEndedOnServer = false } = {}) => {
+      const current = activeCallRef.current;
+      setCallState(null);
+      setError('');
+
+      if (markEndedOnServer && (current?.callSessionId || current?.roomName)) {
+        try {
+          const token = localStorage.getItem('token');
+          await fetch(`${API_CONFIG.baseURL}/calls/end`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`
+            },
+            body: JSON.stringify({
+              roomId: current.roomType === 'chat' ? current.roomId : undefined,
+              roomName: current.roomName,
+              callSessionId: current.callSessionId
+            })
+          });
+        } catch {
+          // Ignore cleanup errors on disconnect
+        }
+      }
+    },
+    [setCallState]
+  );
 
   return (
     <CallContext.Provider
@@ -91,6 +128,7 @@ export function CallProvider({ children }) {
         loading,
         error,
         startCall,
+        leaveCall,
         endCall,
         clearError: () => setError('')
       }}

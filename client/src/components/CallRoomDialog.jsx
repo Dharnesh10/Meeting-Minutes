@@ -20,15 +20,15 @@ import { useCall } from '../context/CallContext';
 export default function CallRoomDialog() {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
-  const { activeCall, endCall, error, clearError } = useCall();
+  const { activeCall, leaveCall, error, clearError } = useCall();
   const [callError, setCallError] = useState('');
 
   const open = Boolean(activeCall?.url && activeCall?.token);
 
-  const handleClose = () => {
+  const handleClose = async () => {
     setCallError('');
     clearError?.();
-    endCall();
+    await leaveCall();
   };
 
   return (

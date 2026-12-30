@@ -1533,8 +1533,9 @@ export default function Messages() {
                     variant="outlined"
                     color="error"
                     onClick={async () => {
-                      await endCall({ markEndedOnServer: true });
+                      await leaveCall();
                       fetchMessages(selectedConversation._id, false);
+                      fetchConversations();
                     }}
                     sx={{
                       px: 1.25,

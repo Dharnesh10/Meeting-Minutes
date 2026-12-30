@@ -1,18 +1,19 @@
-// backend/middleware/adminAuth.js
+// server/middleware/adminAuth.js
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const { User } = require('../models/user');
 
-const getJwtSecret = () => process.env.JWTPRIVATEKEY || process.env.JWT_SECRET;
+const getJwtSecret = () =>
+  process.env.JWTPRIVATEKEY || process.env.JWT_SECRET || 'dev_secret_change_me';
 
 function isActingHodCurrentlyActive(user) {
-  if (!user?.isActive || !user?.isActingHod) return false;
+  if (!user || user.isActive === false || !user.isActingHod) return false;
   if (!user.actingHodUntil) return true;
   return new Date(user.actingHodUntil) > new Date();
 }
 
 async function requireAuth(req, res, next) {
   try {
-    const authHeader = req.headers.authorization || '';
+    const authHeader = req.header('Authorization') || req.headers.authorization || '';
     const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
 
     if (!token) {
@@ -54,14 +55,14 @@ async function requireAuth(req, res, next) {
     req.user = user;
     req.user.effectiveCanApprove = Boolean(
       user.canApproveMeetings ||
-      user.position?.permissions?.canApproveMeetings ||
-      user.position?.permissions?.isHodLevel ||
-      actingActive
+        user.position?.permissions?.canApproveMeetings ||
+        user.position?.permissions?.isHodLevel ||
+        actingActive
     );
     req.user.effectiveIsAdmin = Boolean(
       user.isAdmin ||
-      user.position?.permissions?.isAdmin ||
-      String(user.role || '').toLowerCase() === 'admin'
+        user.position?.permissions?.isAdmin ||
+        String(user.role || '').toLowerCase() === 'admin'
     );
 
     return next();

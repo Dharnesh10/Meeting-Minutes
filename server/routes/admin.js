@@ -1,4 +1,4 @@
-// backend/routes/admin.js
+// server/routes/admin.js
 const express = require('express');
 const mongoose = require('mongoose');
 const router = express.Router();
@@ -10,13 +10,13 @@ try {
   bcrypt = require('bcrypt');
 }
 
-const User = require('../models/User');
+const { User } = require('../models/user');
 const Position = require('../models/Position');
 const AuditLog = require('../models/AuditLog');
 const AppSetting = require('../models/AppSetting');
 const { requireAuth, requireAdmin } = require('../middleware/adminAuth');
 
-// Safely look up existing models (adjust names if your files register different model names)
+// Safely look up existing registered Mongoose models
 const getModel = (...names) => {
   for (const name of names) {
     if (mongoose.models[name]) return mongoose.models[name];
@@ -24,13 +24,17 @@ const getModel = (...names) => {
   return null;
 };
 
-const getDepartmentModel = () => getModel('Department') || require('../models/Department');
-const getMeetingModel = () => getModel('ScheduledMeeting', 'Meeting') || require('../models/ScheduledMeeting');
-const getVenueModel = () => getModel('Venue') || require('../models/Venue');
+const getDepartmentModel = () =>
+  getModel('Department') || require('../models/department').Department;
+const getMeetingModel = () =>
+  getModel('ScheduledMeeting', 'Meeting') || require('../models/scheduledMeeting');
+const getVenueModel = () =>
+  getModel('Venue') || require('../models/venue');
 const getNotificationModel = () => getModel('Notification');
 const getTaskModel = () => getModel('Task');
 const getMinuteModel = () => getModel('MeetingMinute', 'Minute', 'Minutes');
-const getAttendanceModel = () => getModel('Attendance', 'UserActivity');
+const getAttendanceModel = () =>
+  getModel('Attendance', 'UserActivity') || require('../models/userActivity');
 const getConversationModel = () => getModel('Conversation', 'Chat');
 
 const DEFAULT_POSITIONS = [
@@ -59,9 +63,9 @@ const DEFAULT_POSITIONS = [
     isSystem: false
   },
   {
-    name: 'Senior Professor',
-    code: 'SRPROF',
-    description: 'Senior faculty member',
+    name: 'Professor',
+    code: 'PROF',
+    description: 'Professor',
     hierarchyLevel: 25,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
@@ -75,34 +79,40 @@ const DEFAULT_POSITIONS = [
     isSystem: false
   },
   {
-    name: 'Assistant Professor',
-    code: 'ASSTPROF',
-    description: 'Assistant professor',
+    name: 'Assistant Professor Level 1',
+    code: 'AP1',
+    description: 'Assistant professor level 1',
     hierarchyLevel: 40,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
   {
-    name: 'Faculty',
-    code: 'FAC',
-    description: 'General faculty account',
-    hierarchyLevel: 50,
+    name: 'Assistant Professor Level 2',
+    code: 'AP2',
+    description: 'Assistant professor level 2',
+    hierarchyLevel: 42,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
   {
-    name: 'Staff',
-    code: 'STAFF',
-    description: 'Non-teaching or support staff',
-    hierarchyLevel: 60,
+    name: 'Assistant Professor Level 3',
+    code: 'AP3',
+    description: 'Assistant professor level 3',
+    hierarchyLevel: 44,
+    permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
+    isSystem: false
+  },
+  {
+    name: 'Lecturer',
+    code: 'LEC',
+    description: 'Lecturer / teaching faculty',
+    hierarchyLevel: 55,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   }
 ];
 
 async function hashPassword(plainPassword) {
-  // If your User schema already hashes passwords inside a pre('save') hook,
-  // return plainPassword here so it isn't double-hashed.
   const rounds = Number(process.env.SALT) || 10;
   const salt = await bcrypt.genSalt(rounds);
   return bcrypt.hash(plainPassword, salt);
@@ -164,7 +174,7 @@ async function demotePreviousHod({
   }
   if (!fallbackPos) {
     fallbackPos =
-      (await Position.findOne({ name: /senior professor/i })) ||
+      (await Position.findOne({ name: /professor/i })) ||
       (await Position.findOne({
         'permissions.isHodLevel': false,
         'permissions.isAdmin': false,
@@ -178,7 +188,7 @@ async function demotePreviousHod({
     prevHod.isAdmin = Boolean(fallbackPos.permissions?.isAdmin);
     prevHod.canApproveMeetings = userHoldsEffectiveApproval(prevHod, fallbackPos);
   } else {
-    prevHod.role = 'Faculty';
+    prevHod.role = 'Lecturer';
     prevHod.canApproveMeetings = Boolean(prevHod.isActingHod);
   }
 
@@ -354,7 +364,9 @@ router.post('/positions', async (req, res) => {
       description: String(description || '').trim(),
       hierarchyLevel: Number.isFinite(Number(hierarchyLevel)) ? Number(hierarchyLevel) : 50,
       permissions: {
-        canApproveMeetings: Boolean(permissions?.canApproveMeetings || permissions?.isHodLevel || permissions?.isActingHod),
+        canApproveMeetings: Boolean(
+          permissions?.canApproveMeetings || permissions?.isHodLevel || permissions?.isActingHod
+        ),
         isHodLevel: Boolean(permissions?.isHodLevel),
         isActingHod: Boolean(permissions?.isActingHod),
         isAdmin: Boolean(permissions?.isAdmin)
@@ -407,7 +419,6 @@ router.patch('/positions/:id', async (req, res) => {
 
     await pos.save();
 
-    // Propagate updated role name & privilege flags to users holding this position
     const affectedUsers = await User.find({ $or: [{ position: pos._id }, { role: oldName }] });
     for (const u of affectedUsers) {
       u.position = pos._id;
@@ -494,7 +505,7 @@ router.get('/departments', async (req, res) => {
 router.post('/departments', async (req, res) => {
   try {
     const Department = getDepartmentModel();
-    const { name, code, description } = req.body;
+    const { name, fullName, code, description } = req.body;
     const trimmedName = String(name || '').trim();
     const trimmedCode = String(code || '').trim().toUpperCase();
 
@@ -514,6 +525,7 @@ router.post('/departments', async (req, res) => {
 
     const dept = await Department.create({
       name: trimmedName,
+      fullName: String(fullName || trimmedName).trim(),
       code: trimmedCode,
       description: String(description || '').trim(),
       isActive: true
@@ -539,8 +551,9 @@ router.patch('/departments/:id', async (req, res) => {
     const dept = await Department.findById(req.params.id);
     if (!dept) return res.status(404).json({ message: 'Department not found' });
 
-    const { name, code, description, isActive } = req.body;
+    const { name, fullName, code, description, isActive } = req.body;
     if (typeof name === 'string' && name.trim()) dept.name = name.trim();
+    if (typeof fullName === 'string' && fullName.trim()) dept.fullName = fullName.trim();
     if (typeof code === 'string' && code.trim()) dept.code = code.trim().toUpperCase();
     if (typeof description === 'string') dept.description = description.trim();
     if (typeof isActive === 'boolean') dept.isActive = isActive;
@@ -576,7 +589,6 @@ router.post('/departments/:id/set-hod', async (req, res) => {
     );
     if (!dept) return res.status(404).json({ message: 'Department not found' });
 
-    // Remove HOD if userId is null/empty
     if (!userId) {
       if (dept.hod) {
         await demotePreviousHod({
@@ -599,7 +611,6 @@ router.post('/departments/:id/set-hod', async (req, res) => {
       return res.status(404).json({ message: 'Target user not found or deactivated' });
     }
 
-    // HOD Conflict check
     const existingHod =
       dept.hod && dept.hod.isActive !== false && String(dept.hod._id) !== String(newHod._id)
         ? dept.hod
@@ -638,7 +649,6 @@ router.post('/departments/:id/set-hod', async (req, res) => {
       newHod.role = 'HOD';
     }
     newHod.canApproveMeetings = true;
-    // Clear acting status if promoted to permanent HOD of same dept
     if (String(newHod.actingHodDepartment || '') === String(dept._id)) {
       newHod.isActingHod = false;
       newHod.actingHodDepartment = null;
@@ -721,6 +731,7 @@ router.post('/users', async (req, res) => {
       departmentId,
       positionId,
       role,
+      phone,
       confirmReplaceHod = false,
       demoteToPositionId = null,
       reassignPendingApprovals = true
@@ -756,14 +767,19 @@ router.post('/users', async (req, res) => {
       ? await Department.findById(departmentId).populate('hod', 'firstName lastName email facultyId isActive')
       : null;
 
-    const isPromotingToHod = Boolean(posDoc?.permissions?.isHodLevel);
-    if (isPromotingToHod && !deptDoc) {
-      return res.status(400).json({ message: 'Please select a department when assigning HOD' });
+    if (!deptDoc) {
+      return res.status(400).json({ message: 'Department is required' });
     }
 
-    // HOD Conflict Check before creating user
+    const cleanFacultyId = String(facultyId || '').trim().toUpperCase();
+    if (!cleanFacultyId) {
+      return res.status(400).json({ message: 'Faculty / Staff ID is required' });
+    }
+
+    const isPromotingToHod = Boolean(posDoc?.permissions?.isHodLevel);
+
     const existingHod =
-      isPromotingToHod && deptDoc?.hod && deptDoc.hod.isActive !== false ? deptDoc.hod : null;
+      isPromotingToHod && deptDoc.hod && deptDoc.hod.isActive !== false ? deptDoc.hod : null;
     if (existingHod && !confirmReplaceHod) {
       return res.status(409).json({
         code: 'HOD_EXISTS',
@@ -774,14 +790,15 @@ router.post('/users', async (req, res) => {
     }
 
     const hashedPassword = await hashPassword(password);
-    const effectiveRole = posDoc ? posDoc.name : String(role || 'Faculty').trim();
+    const effectiveRole = posDoc ? posDoc.name : String(role || 'Lecturer').trim();
     const newUser = await User.create({
       firstName: cleanFirst,
       lastName: cleanLast,
       email: cleanEmail,
       passwordHash: hashedPassword,
-      facultyId: String(facultyId || '').trim().toUpperCase() || undefined,
-      department: deptDoc ? deptDoc._id : null,
+      facultyId: cleanFacultyId,
+      phone: String(phone || '').trim() || undefined,
+      department: deptDoc._id,
       position: posDoc ? posDoc._id : null,
       role: effectiveRole,
       isAdmin: Boolean(posDoc?.permissions?.isAdmin || effectiveRole.toLowerCase() === 'admin'),
@@ -794,7 +811,7 @@ router.post('/users', async (req, res) => {
       tokenVersion: 0
     });
 
-    if (isPromotingToHod && deptDoc) {
+    if (isPromotingToHod) {
       if (existingHod) {
         await demotePreviousHod({
           previousHodId: existingHod._id,
@@ -818,7 +835,7 @@ router.post('/users', async (req, res) => {
     );
 
     const safeUser = await User.findById(newUser._id)
-      .select('-password')
+      .select('-passwordHash')
       .populate('department', 'name code')
       .populate('position', 'name code permissions')
       .lean();
@@ -842,6 +859,7 @@ router.patch('/users/:id', async (req, res) => {
       lastName,
       email,
       facultyId,
+      phone,
       departmentId,
       positionId,
       confirmReplaceHod = false,
@@ -864,7 +882,6 @@ router.patch('/users/:id', async (req, res) => {
       return res.status(400).json({ message: 'Select a department when assigning the HOD position' });
     }
 
-    // HOD Conflict Check
     const existingHod =
       willBeHod &&
       targetDept?.hod &&
@@ -882,7 +899,6 @@ router.patch('/users/:id', async (req, res) => {
       });
     }
 
-    // Validate unique email if changed
     if (typeof email === 'string' && email.trim()) {
       const normalized = email.trim().toLowerCase();
       if (normalized !== user.email) {
@@ -901,10 +917,13 @@ router.patch('/users/:id', async (req, res) => {
 
     if (typeof firstName === 'string' && firstName.trim()) user.firstName = firstName.trim();
     if (typeof lastName === 'string' && lastName.trim()) user.lastName = lastName.trim();
-    if (typeof facultyId === 'string') user.facultyId = facultyId.trim().toUpperCase();
+    if (typeof facultyId === 'string' && facultyId.trim()) {
+      user.facultyId = facultyId.trim().toUpperCase();
+    }
+    if (typeof phone === 'string') user.phone = phone.trim();
 
-    if (departmentId !== undefined) {
-      user.department = targetDept ? targetDept._id : null;
+    if (departmentId !== undefined && targetDept) {
+      user.department = targetDept._id;
     }
 
     if (targetPos) {
@@ -913,7 +932,6 @@ router.patch('/users/:id', async (req, res) => {
       user.isAdmin = Boolean(targetPos.permissions?.isAdmin);
     }
 
-    // Handle HOD slot transitions
     if (wasHodOfPrevDept && (!willBeHod || String(targetDept?._id) !== String(wasHodOfPrevDept._id))) {
       wasHodOfPrevDept.hod = null;
       await wasHodOfPrevDept.save();
@@ -953,7 +971,7 @@ router.patch('/users/:id', async (req, res) => {
     );
 
     const updated = await User.findById(user._id)
-      .select('-password')
+      .select('-passwordHash')
       .populate('department', 'name code')
       .populate('position', 'name code permissions')
       .populate('actingHodDepartment', 'name code')
@@ -1043,7 +1061,6 @@ router.post('/users/:id/acting-hod', async (req, res) => {
       return res.status(400).json({ message: 'Invalid Acting HOD expiry date' });
     }
 
-    // Clear previous acting HOD on this department if different
     if (dept.actingHod && String(dept.actingHod) !== String(user._id)) {
       const prevActing = await User.findById(dept.actingHod).populate('position');
       if (prevActing) {
@@ -1111,14 +1128,12 @@ router.post('/users/:id/deactivate', async (req, res) => {
     user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
 
-    // Clear HOD / Acting HOD references on departments
     await Department.updateMany({ hod: user._id }, { $set: { hod: null } });
     await Department.updateMany(
       { actingHod: user._id },
       { $set: { actingHod: null, actingHodUntil: null } }
     );
 
-    // Cancel future unstarted meetings hosted by this user (completed/past history stays untouched)
     let cancelledMeetings = 0;
     if (cancelUpcomingHostedMeetings && Meeting) {
       const mRes = await Meeting.updateMany(
@@ -1138,7 +1153,6 @@ router.post('/users/:id/deactivate', async (req, res) => {
       cancelledMeetings = mRes.modifiedCount || 0;
     }
 
-    // Reassign pending approvals assigned to this user
     let reassignedApprovals = 0;
     if (isValidObjectId(reassignPendingTo) && Meeting) {
       const rRes = await Meeting.updateMany(
@@ -1148,7 +1162,6 @@ router.post('/users/:id/deactivate', async (req, res) => {
       reassignedApprovals = rRes.modifiedCount || 0;
     }
 
-    // Mark active 1:1 conversations as archived/deactivated while preserving message history
     let archivedChats = 0;
     if (archiveChats && Conversation) {
       const cRes = await Conversation.updateMany(
@@ -1190,7 +1203,9 @@ router.post('/users/:id/restore', async (req, res) => {
     user.deactivatedBy = null;
     user.canApproveMeetings = Boolean(
       user.position?.permissions?.canApproveMeetings ||
-      user.position?.permissions?.isHodLevel
+      user.position?.permissions?.isHodLevel ||
+      user.role === 'HOD' ||
+      user.role === 'Admin'
     );
     await user.save();
 
@@ -1302,7 +1317,6 @@ router.get('/meetings', async (req, res) => {
   }
 });
 
-// Admin override: edit any field regardless of status
 router.patch('/meetings/:id', async (req, res) => {
   try {
     const Meeting = getMeetingModel();
@@ -1378,7 +1392,6 @@ router.patch('/meetings/:id', async (req, res) => {
   }
 });
 
-// Force-end a stuck live meeting and lock open attendance records
 router.post('/meetings/:id/force-end', async (req, res) => {
   try {
     const Meeting = getMeetingModel();
@@ -1392,7 +1405,7 @@ router.post('/meetings/:id/force-end', async (req, res) => {
     meeting.status = 'completed';
     await meeting.save();
 
-    if (Attendance) {
+    if (Attendance && typeof Attendance.updateMany === 'function') {
       await Attendance.updateMany(
         { meeting: meeting._id, isCurrentlyActive: true },
         { $set: { isCurrentlyActive: false, lastHeartbeat: endedAt } }
@@ -1413,7 +1426,6 @@ router.post('/meetings/:id/force-end', async (req, res) => {
   }
 });
 
-// Delete a single meeting (irrespective of status)
 router.delete('/meetings/:id', async (req, res) => {
   try {
     const Meeting = getMeetingModel();
@@ -1429,7 +1441,9 @@ router.delete('/meetings/:id', async (req, res) => {
     if (includeRelated) {
       await Promise.all([
         Minute ? Minute.deleteMany({ meeting: meeting._id }) : Promise.resolve(),
-        Attendance ? Attendance.deleteMany({ meeting: meeting._id }) : Promise.resolve(),
+        Attendance && typeof Attendance.deleteMany === 'function'
+          ? Attendance.deleteMany({ meeting: meeting._id })
+          : Promise.resolve(),
         Notification ? Notification.deleteMany({ relatedMeeting: meeting._id }) : Promise.resolve(),
         Task ? Task.deleteMany({ meeting: meeting._id }) : Promise.resolve()
       ]);
@@ -1451,7 +1465,6 @@ router.delete('/meetings/:id', async (req, res) => {
   }
 });
 
-// Bulk delete ALL meetings (or filtered by status) with typed confirmation safeguard
 router.delete('/meetings', async (req, res) => {
   try {
     const Meeting = getMeetingModel();
@@ -1479,7 +1492,9 @@ router.delete('/meetings', async (req, res) => {
     if (includeRelated) {
       await Promise.all([
         Minute ? Minute.deleteMany({ meeting: { $in: targetIds } }) : Promise.resolve(),
-        Attendance ? Attendance.deleteMany({ meeting: { $in: targetIds } }) : Promise.resolve(),
+        Attendance && typeof Attendance.deleteMany === 'function'
+          ? Attendance.deleteMany({ meeting: { $in: targetIds } })
+          : Promise.resolve(),
         Notification ? Notification.deleteMany({ relatedMeeting: { $in: targetIds } }) : Promise.resolve(),
         Task ? Task.deleteMany({ meeting: { $in: targetIds } }) : Promise.resolve()
       ]);

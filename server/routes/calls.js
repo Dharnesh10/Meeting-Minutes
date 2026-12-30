@@ -104,16 +104,20 @@ router.post('/token', auth, async (req, res) => {
       const convObjectId = new mongoose.Types.ObjectId(roomId);
       const conv = await Conversation.findById(convObjectId).select('participants name isGroup');
       if (conv) {
-        let session = await CallSession.findOne({
-          conversation: conv._id,
-          roomName,
-          status: { $in: ['ringing', 'active'] }
-        }).sort({ createdAt: -1 });
-
         const callType = audioOnly ? 'audio' : 'video';
         const title = `${userName} started a ${callType} call`;
+        let session = null;
 
-        if (!session && !joiningOnly) {
+        if (!joiningOnly) {
+          await CallSession.updateMany(
+            {
+              conversation: conv._id,
+              roomName,
+              status: { $in: ['ringing', 'active'] }
+            },
+            { $set: { status: 'ended', endedAt: new Date() } }
+          );
+
           session = await CallSession.create({
             conversation: conv._id,
             host: userObjectId,
@@ -156,10 +160,18 @@ router.post('/token', auth, async (req, res) => {
 
           conv.lastMessage = msg._id;
           await conv.save();
-        } else if (session) {
-          upsertParticipant(session, userObjectId, 'joined');
-          session.status = 'active';
-          await session.save();
+        } else {
+          session = await CallSession.findOne({
+            conversation: conv._id,
+            roomName,
+            status: { $in: ['ringing', 'active'] }
+          }).sort({ createdAt: -1 });
+
+          if (session) {
+            upsertParticipant(session, userObjectId, 'joined');
+            session.status = 'active';
+            await session.save();
+          }
         }
 
         callSessionId = session?._id ? String(session._id) : null;
@@ -198,27 +210,23 @@ router.get('/incoming', auth, async (req, res) => {
     const convMap = new Map(convs.map((c) => [String(c._id), c]));
     const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
 
-    const session = await CallSession.findOne({
+    const sessions = await CallSession.find({
       conversation: { $in: convIds },
       host: { $ne: userObjectId },
       status: { $in: ['ringing', 'active'] },
-      createdAt: { $gte: fiveMinAgo },
-      participants: {
-        $not: {
-          $elemMatch: { user: userObjectId, status: 'declined' }
-        }
-      }
+      createdAt: { $gte: fiveMinAgo }
     })
       .sort({ createdAt: -1 })
       .populate('host', 'firstName lastName email')
+      .limit(10)
       .lean();
 
-    if (!session) return res.json({ call: null });
+    const session = sessions.find((s) => {
+      const myEntry = (s.participants || []).find((p) => String(p.user) === userId);
+      return myEntry?.status !== 'joined' && myEntry?.status !== 'declined';
+    });
 
-    const myEntry = (session.participants || []).find((p) => String(p.user) === userId);
-    if (myEntry?.status === 'joined') {
-      return res.json({ call: null });
-    }
+    if (!session) return res.json({ call: null });
 
     const conv = convMap.get(String(session.conversation));
     const callerName =
@@ -263,7 +271,7 @@ router.post('/decline', auth, async (req, res) => {
       return res.status(400).json({ message: 'callSessionId or roomName is required' });
     }
 
-    const session = await CallSession.findOne(filter);
+    const session = await CallSession.findOne(filter).sort({ createdAt: -1 });
     if (!session) return res.json({ ok: true });
 
     upsertParticipant(session, userObjectId, 'declined');

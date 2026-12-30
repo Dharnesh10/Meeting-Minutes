@@ -35,6 +35,10 @@ function playRingTone() {
   }
 }
 
+function getDismissKey(call) {
+  return String(call?.callSessionId || call?.roomName || '');
+}
+
 export default function IncomingCallBanner() {
   const { activeCall, startCall } = useCall();
   const [incoming, setIncoming] = useState(null);
@@ -42,12 +46,9 @@ export default function IncomingCallBanner() {
   const ringIntervalRef = useRef(null);
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
-
     const poll = async () => {
-      // Don't ring if already in a call
-      if (activeCall?.token) {
+      const token = localStorage.getItem('token');
+      if (!token || activeCall?.token) {
         setIncoming(null);
         return;
       }
@@ -59,8 +60,9 @@ export default function IncomingCallBanner() {
         if (!res.ok) return;
         const data = await res.json();
         const call = data?.call;
+        const key = getDismissKey(call);
 
-        if (call && !dismissedIdsRef.current.has(call.roomName)) {
+        if (call && key && !dismissedIdsRef.current.has(key)) {
           setIncoming(call);
         } else {
           setIncoming(null);
@@ -75,7 +77,6 @@ export default function IncomingCallBanner() {
     return () => clearInterval(timer);
   }, [activeCall?.token]);
 
-  // Play repeating ring while modal is open
   useEffect(() => {
     if (!incoming) {
       if (ringIntervalRef.current) {
@@ -99,7 +100,8 @@ export default function IncomingCallBanner() {
   const handleAccept = async () => {
     if (!incoming) return;
     const call = incoming;
-    dismissedIdsRef.current.add(call.roomName);
+    const key = getDismissKey(call);
+    if (key) dismissedIdsRef.current.add(key);
     setIncoming(null);
 
     await startCall({
@@ -112,28 +114,29 @@ export default function IncomingCallBanner() {
   };
 
   const handleDecline = async () => {
-  if (!incoming) return;
-  const call = incoming;
-  dismissedIdsRef.current.add(call.roomName);
-  setIncoming(null);
+    if (!incoming) return;
+    const call = incoming;
+    const key = getDismissKey(call);
+    if (key) dismissedIdsRef.current.add(key);
+    setIncoming(null);
 
-  try {
-    const token = localStorage.getItem('token');
-    await fetch(`${API_CONFIG.baseURL}/calls/decline`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({
-        callSessionId: call.callSessionId,
-        roomName: call.roomName
-      })
-    });
-  } catch {
-    // Ignore network errors on decline
-  }
-};
+    try {
+      const token = localStorage.getItem('token');
+      await fetch(`${API_CONFIG.baseURL}/calls/decline`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          callSessionId: call.callSessionId,
+          roomName: call.roomName
+        })
+      });
+    } catch {
+      // Ignore network errors on decline
+    }
+  };
 
   return (
     <Dialog open={Boolean(incoming)} maxWidth="xs" fullWidth>

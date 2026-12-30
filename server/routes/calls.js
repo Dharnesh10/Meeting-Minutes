@@ -6,28 +6,28 @@ const router = express.Router();
 
 const auth = require('../middleware/auth');
 const { User } = require('../models/user');
+const Conversation = require('../models/conversation'); // adjust path if needed
 
-function resolveMessageModel() {
-  const candidates = [
-    '../models/message',
-    '../models/Message'
-  ];
-
-  for (const modPath of candidates) {
+function resolveModel(paths, exportName) {
+  for (const modPath of paths) {
     try {
       const loaded = require(modPath);
-      const model = loaded?.Message || loaded?.default || loaded;
+      const model = loaded?.[exportName] || loaded?.default || loaded;
       if (model && typeof model.findOne === 'function') {
         return model;
       }
     } catch {
-      // Try next candidate path
+      // try next path
     }
   }
   return null;
 }
 
-const Message = resolveMessageModel();
+const Message = resolveModel(['../models/message', '../models/Message'], 'Message');
+const ConvModel =
+  Conversation && typeof Conversation.find === 'function'
+    ? Conversation
+    : resolveModel(['../models/conversation', '../models/Conversation'], 'Conversation');
 
 function buildRoomName(rawId) {
   const cleaned = String(rawId || 'room')
@@ -52,18 +52,14 @@ router.post('/token', auth, async (req, res) => {
 
     if (!apiKey || !apiSecret || !wsUrl) {
       return res.status(500).json({
-        message: 'LIVEKIT_URL, LIVEKIT_API_KEY, or LIVEKIT_API_SECRET is not configured on the server'
+        message: 'LIVEKIT_URL, LIVEKIT_API_KEY, or LIVEKIT_API_SECRET is not configured'
       });
     }
 
-    const userId = req.user.id || req.user._id;
+    const userId = String(req.user.id || req.user._id);
     const user = await User.findById(userId).select('firstName lastName email role isActive');
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-    if (user.isActive === false) {
-      return res.status(403).json({ message: 'Account is deactivated' });
-    }
+    if (!user) return res.status(404).json({ message: 'User not found' });
+    if (user.isActive === false) return res.status(403).json({ message: 'Account is deactivated' });
 
     const {
       roomId,
@@ -73,9 +69,7 @@ router.post('/token', auth, async (req, res) => {
       joiningOnly = false
     } = req.body || {};
 
-    if (!roomId) {
-      return res.status(400).json({ message: 'roomId is required' });
-    }
+    if (!roomId) return res.status(400).json({ message: 'roomId is required' });
 
     const roomName = buildRoomName(`${roomType}-${roomId}`);
     const userName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email;
@@ -84,7 +78,7 @@ router.post('/token', auth, async (req, res) => {
     );
 
     const at = new AccessToken(apiKey, apiSecret, {
-      identity: String(userId),
+      identity: userId,
       name: userName,
       ttl: '4h'
     });
@@ -111,7 +105,7 @@ router.post('/token', auth, async (req, res) => {
         if (existingActive) {
           await Message.updateOne(
             { _id: existingActive._id },
-            { $inc: { 'callInfo.joinedCount': 1 } }
+            { $set: { 'callInfo.status': 'active' }, $inc: { 'callInfo.joinedCount': 1 } }
           );
         } else {
           await Message.create({
@@ -122,7 +116,7 @@ router.post('/token', auth, async (req, res) => {
               callId: roomName,
               callType: audioOnly ? 'audio' : 'video',
               title: `${userName} started a ${audioOnly ? 'audio' : 'video'} call`,
-              status: 'active',
+              status: 'ringing',
               joinedCount: 1
             }
           });
@@ -134,7 +128,7 @@ router.post('/token', auth, async (req, res) => {
             'callInfo.callId': roomName,
             'callInfo.status': { $in: ['ringing', 'active'] }
           },
-          { $inc: { 'callInfo.joinedCount': 1 } }
+          { $set: { 'callInfo.status': 'active' }, $inc: { 'callInfo.joinedCount': 1 } }
         );
       }
     }
@@ -145,14 +139,66 @@ router.post('/token', auth, async (req, res) => {
       roomName,
       token,
       userName,
-      userId: String(userId),
+      userId,
       audioOnly: Boolean(audioOnly)
     });
   } catch (err) {
     console.error('[POST /api/calls/token]', err);
-    return res.status(500).json({
-      message: err.message || 'Failed to create LiveKit call token'
+    return res.status(500).json({ message: err.message || 'Failed to create call token' });
+  }
+});
+
+// GET /api/calls/incoming — polled every ~2.5s by logged-in clients
+router.get('/incoming', auth, async (req, res) => {
+  try {
+    if (!Message || !ConvModel) {
+      return res.json({ call: null });
+    }
+
+    const userId = String(req.user.id || req.user._id);
+    const convs = await ConvModel.find({ participants: userId }).select('_id name isGroup').lean();
+    if (!convs.length) return res.json({ call: null });
+
+    const convIds = convs.map((c) => c._id);
+    const convMap = new Map(convs.map((c) => [String(c._id), c]));
+
+    // Only surface calls started within the last 5 minutes that the user did not start
+    const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
+    const callMsg = await Message.findOne({
+      conversation: { $in: convIds },
+      sender: { $ne: userId },
+      createdAt: { $gte: fiveMinAgo },
+      'callInfo.status': { $in: ['ringing', 'active'] }
+    })
+      .sort({ createdAt: -1 })
+      .populate('sender', 'firstName lastName email')
+      .lean();
+
+    if (!callMsg?.callInfo?.callId) {
+      return res.json({ call: null });
+    }
+
+    const conv = convMap.get(String(callMsg.conversation));
+    const callerName =
+      `${callMsg.sender?.firstName || ''} ${callMsg.sender?.lastName || ''}`.trim() ||
+      callMsg.sender?.email ||
+      'Someone';
+
+    return res.json({
+      call: {
+        messageId: callMsg._id,
+        roomId: callMsg.conversation,
+        roomName: callMsg.callInfo.callId,
+        callType: callMsg.callInfo.callType || 'video',
+        title: conv?.isGroup ? conv.name : callerName,
+        callerName,
+        isGroup: Boolean(conv?.isGroup),
+        status: callMsg.callInfo.status
+      }
     });
+  } catch (err) {
+    console.error('[GET /api/calls/incoming]', err);
+    return res.status(500).json({ message: 'Failed to check incoming calls' });
   }
 });
 
@@ -160,9 +206,7 @@ router.post('/token', auth, async (req, res) => {
 router.post('/end', auth, async (req, res) => {
   try {
     const { roomId, roomName } = req.body || {};
-    if (!roomName) {
-      return res.status(400).json({ message: 'roomName is required' });
-    }
+    if (!roomName) return res.status(400).json({ message: 'roomName is required' });
 
     if (Message) {
       const filter = { 'callInfo.callId': roomName };

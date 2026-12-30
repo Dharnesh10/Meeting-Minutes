@@ -27,6 +27,7 @@ import Login from './components/Login';
 import PendingApprovals from './pages/PendingApprovals';
 import Messages from './pages/Messages';
 import AdminDashboard from './pages/AdminDashboard';
+import IncomingCallBanner from './components/IncomingCallBanner';
 import './App.css';
 
 function readRole() {
@@ -224,6 +225,7 @@ function AppContent() {
       </Box>
 
       <CallRoomDialog />
+      <IncomingCallBanner />
     </Box>
   );
 }

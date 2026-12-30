@@ -142,7 +142,6 @@ export default function CreateTaskDialog({ open, onClose, meeting, minutes, onSu
   const isDark = theme.palette.mode === 'dark';
 
   const [tasks, setTasks] = useState([createEmptyTask()]);
-  const [attendees, setAttendees] = useState([]);
   const [maxDueDate, setMaxDueDate] = useState('');
   const [maxDueSource, setMaxDueSource] = useState(''); // 'followup' | 'default'
   const [showMinutes, setShowMinutes] = useState(false);
@@ -150,6 +149,19 @@ export default function CreateTaskDialog({ open, onClose, meeting, minutes, onSu
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // Primitive keys so 2-second polling creating new meeting object refs won't reset the form
+  const meetingId = meeting?._id || '';
+  const rawFollowupDate = meeting?.followupMeetings?.[0]?.meeting_datetime || '';
+
+  const attendees = useMemo(
+    () =>
+      Array.isArray(meeting?.attendees)
+        ? meeting.attendees.filter((att) => att?.user?._id)
+        : [],
+    [meeting?.attendees]
+  );
+
+  // Reset form state ONLY when opening the dialog or switching to a different meeting
   useEffect(() => {
     if (!open) return;
 
@@ -157,14 +169,12 @@ export default function CreateTaskDialog({ open, onClose, meeting, minutes, onSu
     setError('');
     setShowValidation(false);
     setShowMinutes(false);
+  }, [open, meetingId]);
 
-    const validAttendees = Array.isArray(meeting?.attendees)
-      ? meeting.attendees.filter((att) => att?.user?._id)
-      : [];
-    setAttendees(validAttendees);
+  // Compute max due date independently without resetting user input or reference panel
+  useEffect(() => {
+    if (!open) return;
 
-    // Cap due date at the first valid follow-up meeting date, or 30 days from today
-    const rawFollowupDate = meeting?.followupMeetings?.[0]?.meeting_datetime;
     const parsedFollowup = rawFollowupDate ? new Date(rawFollowupDate) : null;
 
     if (parsedFollowup && !Number.isNaN(parsedFollowup.getTime())) {
@@ -176,7 +186,7 @@ export default function CreateTaskDialog({ open, onClose, meeting, minutes, onSu
       setMaxDueDate(toLocalDateInputValue(thirtyDaysLater));
       setMaxDueSource('default');
     }
-  }, [open, meeting]);
+  }, [open, meetingId, rawFollowupDate]);
 
   const minutesList = useMemo(
     () => (Array.isArray(minutes) ? minutes.filter((m) => m?.content?.trim()) : []),
@@ -251,7 +261,7 @@ export default function CreateTaskDialog({ open, onClose, meeting, minutes, onSu
   };
 
   const handleSubmit = async () => {
-    if (!meeting?._id) {
+    if (!meetingId) {
       setError('Meeting information is missing.');
       return;
     }
@@ -287,7 +297,7 @@ export default function CreateTaskDialog({ open, onClose, meeting, minutes, onSu
     }));
 
     try {
-      await axios.post(`/tasks/meetings/${meeting._id}/tasks/bulk`, { tasks: payload });
+      await axios.post(`/tasks/meetings/${meetingId}/tasks/bulk`, { tasks: payload });
 
       setTasks([createEmptyTask()]);
       setShowValidation(false);

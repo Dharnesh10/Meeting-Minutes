@@ -6,7 +6,28 @@ const router = express.Router();
 
 const auth = require('../middleware/auth');
 const { User } = require('../models/user');
-const Message = require('../models/message');
+
+function resolveMessageModel() {
+  const candidates = [
+    '../models/message',
+    '../models/Message'
+  ];
+
+  for (const modPath of candidates) {
+    try {
+      const loaded = require(modPath);
+      const model = loaded?.Message || loaded?.default || loaded;
+      if (model && typeof model.findOne === 'function') {
+        return model;
+      }
+    } catch {
+      // Try next candidate path
+    }
+  }
+  return null;
+}
+
+const Message = resolveMessageModel();
 
 function buildRoomName(rawId) {
   const cleaned = String(rawId || 'room')
@@ -79,41 +100,43 @@ router.post('/token', auth, async (req, res) => {
 
     const token = await at.toJwt();
 
-    if (roomType === 'chat' && !joiningOnly) {
-      const existingActive = await Message.findOne({
-        conversation: roomId,
-        'callInfo.callId': roomName,
-        'callInfo.status': { $in: ['ringing', 'active'] }
-      });
-
-      if (existingActive) {
-        await Message.updateOne(
-          { _id: existingActive._id },
-          { $inc: { 'callInfo.joinedCount': 1 } }
-        );
-      } else {
-        await Message.create({
-          conversation: roomId,
-          sender: userId,
-          text: audioOnly ? '📞 Audio call' : '📹 Video call',
-          callInfo: {
-            callId: roomName,
-            callType: audioOnly ? 'audio' : 'video',
-            title: `${userName} started a ${audioOnly ? 'audio' : 'video'} call`,
-            status: 'active',
-            joinedCount: 1
-          }
-        });
-      }
-    } else if (roomType === 'chat' && joiningOnly) {
-      await Message.updateOne(
-        {
+    if (roomType === 'chat' && Message) {
+      if (!joiningOnly) {
+        const existingActive = await Message.findOne({
           conversation: roomId,
           'callInfo.callId': roomName,
           'callInfo.status': { $in: ['ringing', 'active'] }
-        },
-        { $inc: { 'callInfo.joinedCount': 1 } }
-      );
+        });
+
+        if (existingActive) {
+          await Message.updateOne(
+            { _id: existingActive._id },
+            { $inc: { 'callInfo.joinedCount': 1 } }
+          );
+        } else {
+          await Message.create({
+            conversation: roomId,
+            sender: userId,
+            text: audioOnly ? '📞 Audio call' : '📹 Video call',
+            callInfo: {
+              callId: roomName,
+              callType: audioOnly ? 'audio' : 'video',
+              title: `${userName} started a ${audioOnly ? 'audio' : 'video'} call`,
+              status: 'active',
+              joinedCount: 1
+            }
+          });
+        }
+      } else {
+        await Message.updateOne(
+          {
+            conversation: roomId,
+            'callInfo.callId': roomName,
+            'callInfo.status': { $in: ['ringing', 'active'] }
+          },
+          { $inc: { 'callInfo.joinedCount': 1 } }
+        );
+      }
     }
 
     return res.json({
@@ -141,10 +164,12 @@ router.post('/end', auth, async (req, res) => {
       return res.status(400).json({ message: 'roomName is required' });
     }
 
-    const filter = { 'callInfo.callId': roomName };
-    if (roomId) filter.conversation = roomId;
+    if (Message) {
+      const filter = { 'callInfo.callId': roomName };
+      if (roomId) filter.conversation = roomId;
+      await Message.updateMany(filter, { $set: { 'callInfo.status': 'ended' } });
+    }
 
-    await Message.updateMany(filter, { $set: { 'callInfo.status': 'ended' } });
     return res.json({ ok: true, roomName });
   } catch (err) {
     console.error('[POST /api/calls/end]', err);

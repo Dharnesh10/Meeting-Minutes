@@ -111,11 +111,29 @@ export default function IncomingCallBanner() {
     });
   };
 
-  const handleDecline = () => {
-    if (!incoming) return;
-    dismissedIdsRef.current.add(incoming.roomName);
-    setIncoming(null);
-  };
+  const handleDecline = async () => {
+  if (!incoming) return;
+  const call = incoming;
+  dismissedIdsRef.current.add(call.roomName);
+  setIncoming(null);
+
+  try {
+    const token = localStorage.getItem('token');
+    await fetch(`${API_CONFIG.baseURL}/calls/decline`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        callSessionId: call.callSessionId,
+        roomName: call.roomName
+      })
+    });
+  } catch {
+    // Ignore network errors on decline
+  }
+};
 
   return (
     <Dialog open={Boolean(incoming)} maxWidth="xs" fullWidth>

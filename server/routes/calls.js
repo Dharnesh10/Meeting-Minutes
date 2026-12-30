@@ -1,33 +1,16 @@
 // server/routes/calls.js
 const express = require('express');
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const { AccessToken } = require('livekit-server-sdk');
 const router = express.Router();
 
 const auth = require('../middleware/auth');
 const { User } = require('../models/user');
-const Conversation = require('../models/conversation'); // adjust path if needed
-
-function resolveModel(paths, exportName) {
-  for (const modPath of paths) {
-    try {
-      const loaded = require(modPath);
-      const model = loaded?.[exportName] || loaded?.default || loaded;
-      if (model && typeof model.findOne === 'function') {
-        return model;
-      }
-    } catch {
-      // try next path
-    }
-  }
-  return null;
-}
-
-const Message = resolveModel(['../models/message', '../models/Message'], 'Message');
-const ConvModel =
-  Conversation && typeof Conversation.find === 'function'
-    ? Conversation
-    : resolveModel(['../models/conversation', '../models/Conversation'], 'Conversation');
+const { Conversation } = require('../models/conversation');
+const { Message } = require('../models/message');
+const { MessageMeta } = require('../models/messageMeta');
+const { CallSession } = require('../models/callSession');
 
 function buildRoomName(rawId) {
   const cleaned = String(rawId || 'room')
@@ -41,6 +24,22 @@ function buildRoomName(rawId) {
     .digest('hex')
     .slice(0, 8);
   return `mf-${(cleaned || 'room').slice(0, 32)}-${suffix}`;
+}
+
+function upsertParticipant(session, userId, status) {
+  const uid = String(userId);
+  const existing = (session.participants || []).find((p) => String(p.user) === uid);
+  if (existing) {
+    existing.status = status;
+    if (status === 'joined') existing.joinedAt = new Date();
+    if (status === 'left' || status === 'declined') existing.leftAt = new Date();
+  } else {
+    session.participants.push({
+      user: userId,
+      status,
+      joinedAt: status === 'joined' ? new Date() : undefined
+    });
+  }
 }
 
 // POST /api/calls/token
@@ -94,42 +93,61 @@ router.post('/token', auth, async (req, res) => {
 
     const token = await at.toJwt();
 
-    if (roomType === 'chat' && Message) {
-      if (!joiningOnly) {
-        const existingActive = await Message.findOne({
-          conversation: roomId,
-          'callInfo.callId': roomName,
-          'callInfo.status': { $in: ['ringing', 'active'] }
-        });
+    let callSessionId = null;
 
-        if (existingActive) {
-          await Message.updateOne(
-            { _id: existingActive._id },
-            { $set: { 'callInfo.status': 'active' }, $inc: { 'callInfo.joinedCount': 1 } }
-          );
-        } else {
-          await Message.create({
-            conversation: roomId,
+    if (roomType === 'chat' && mongoose.isValidObjectId(roomId)) {
+      const conv = await Conversation.findById(roomId).select('participants name isGroup');
+      if (conv) {
+        let session = await CallSession.findOne({
+          conversation: conv._id,
+          roomName,
+          status: { $in: ['ringing', 'active'] }
+        }).sort({ createdAt: -1 });
+
+        if (!session && !joiningOnly) {
+          const callType = audioOnly ? 'audio' : 'video';
+          const title = `${userName} started a ${callType} call`;
+
+          session = await CallSession.create({
+            conversation: conv._id,
+            host: userId,
+            roomName,
+            callType,
+            title,
+            status: 'ringing',
+            startedAt: new Date(),
+            participants: conv.participants.map((pId) => ({
+              user: pId,
+              status: String(pId) === userId ? 'joined' : 'ringing',
+              joinedAt: String(pId) === userId ? new Date() : undefined
+            }))
+          });
+
+          const msg = await Message.create({
+            conversation: conv._id,
             sender: userId,
-            text: audioOnly ? '📞 Audio call' : '📹 Video call',
+            text: audioOnly ? '📞 Audio call' : '📹 Video call'
+          });
+
+          await MessageMeta.create({
+            conversation: conv._id,
+            message: msg._id,
             callInfo: {
-              callId: roomName,
-              callType: audioOnly ? 'audio' : 'video',
-              title: `${userName} started a ${audioOnly ? 'audio' : 'video'} call`,
-              status: 'ringing',
-              joinedCount: 1
+              callId: session._id,
+              callType,
+              title
             }
           });
+
+          conv.lastMessage = msg._id;
+          await conv.save();
+        } else if (session) {
+          upsertParticipant(session, userId, 'joined');
+          session.status = 'active';
+          await session.save();
         }
-      } else {
-        await Message.updateOne(
-          {
-            conversation: roomId,
-            'callInfo.callId': roomName,
-            'callInfo.status': { $in: ['ringing', 'active'] }
-          },
-          { $set: { 'callInfo.status': 'active' }, $inc: { 'callInfo.joinedCount': 1 } }
-        );
+
+        callSessionId = session?._id ? String(session._id) : null;
       }
     }
 
@@ -137,6 +155,7 @@ router.post('/token', auth, async (req, res) => {
       provider: 'livekit',
       url: wsUrl,
       roomName,
+      callSessionId,
       token,
       userName,
       userId,
@@ -148,52 +167,58 @@ router.post('/token', auth, async (req, res) => {
   }
 });
 
-// GET /api/calls/incoming — polled every ~2.5s by logged-in clients
+// GET /api/calls/incoming
 router.get('/incoming', auth, async (req, res) => {
   try {
-    if (!Message || !ConvModel) {
-      return res.json({ call: null });
-    }
-
     const userId = String(req.user.id || req.user._id);
-    const convs = await ConvModel.find({ participants: userId }).select('_id name isGroup').lean();
+    const convs = await Conversation.find({ participants: userId })
+      .select('_id name isGroup')
+      .lean();
     if (!convs.length) return res.json({ call: null });
 
     const convIds = convs.map((c) => c._id);
     const convMap = new Map(convs.map((c) => [String(c._id), c]));
-
-    // Only surface calls started within the last 5 minutes that the user did not start
     const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
-    const callMsg = await Message.findOne({
+
+    const session = await CallSession.findOne({
       conversation: { $in: convIds },
-      sender: { $ne: userId },
+      host: { $ne: userId },
+      status: { $in: ['ringing', 'active'] },
       createdAt: { $gte: fiveMinAgo },
-      'callInfo.status': { $in: ['ringing', 'active'] }
+      participants: {
+        $not: {
+          $elemMatch: { user: new mongoose.Types.ObjectId(userId), status: 'declined' }
+        }
+      }
     })
       .sort({ createdAt: -1 })
-      .populate('sender', 'firstName lastName email')
+      .populate('host', 'firstName lastName email')
       .lean();
 
-    if (!callMsg?.callInfo?.callId) {
+    if (!session) return res.json({ call: null });
+
+    // Do not ring if this user is already joined in the session
+    const myEntry = (session.participants || []).find((p) => String(p.user) === userId);
+    if (myEntry?.status === 'joined') {
       return res.json({ call: null });
     }
 
-    const conv = convMap.get(String(callMsg.conversation));
+    const conv = convMap.get(String(session.conversation));
     const callerName =
-      `${callMsg.sender?.firstName || ''} ${callMsg.sender?.lastName || ''}`.trim() ||
-      callMsg.sender?.email ||
+      `${session.host?.firstName || ''} ${session.host?.lastName || ''}`.trim() ||
+      session.host?.email ||
       'Someone';
 
     return res.json({
       call: {
-        messageId: callMsg._id,
-        roomId: callMsg.conversation,
-        roomName: callMsg.callInfo.callId,
-        callType: callMsg.callInfo.callType || 'video',
+        callSessionId: String(session._id),
+        roomId: String(session.conversation),
+        roomName: session.roomName,
+        callType: session.callType || 'video',
         title: conv?.isGroup ? conv.name : callerName,
         callerName,
         isGroup: Boolean(conv?.isGroup),
-        status: callMsg.callInfo.status
+        status: session.status
       }
     });
   } catch (err) {
@@ -202,17 +227,53 @@ router.get('/incoming', auth, async (req, res) => {
   }
 });
 
+// POST /api/calls/decline
+router.post('/decline', auth, async (req, res) => {
+  try {
+    const userId = String(req.user.id || req.user._id);
+    const { callSessionId, roomName } = req.body || {};
+
+    const filter = {};
+    if (callSessionId && mongoose.isValidObjectId(callSessionId)) {
+      filter._id = callSessionId;
+    } else if (roomName) {
+      filter.roomName = roomName;
+    } else {
+      return res.status(400).json({ message: 'callSessionId or roomName is required' });
+    }
+
+    const session = await CallSession.findOne(filter);
+    if (!session) return res.json({ ok: true });
+
+    upsertParticipant(session, userId, 'declined');
+    await session.save();
+
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error('[POST /api/calls/decline]', err);
+    return res.status(500).json({ message: 'Failed to decline call' });
+  }
+});
+
 // POST /api/calls/end
 router.post('/end', auth, async (req, res) => {
   try {
-    const { roomId, roomName } = req.body || {};
-    if (!roomName) return res.status(400).json({ message: 'roomName is required' });
-
-    if (Message) {
-      const filter = { 'callInfo.callId': roomName };
-      if (roomId) filter.conversation = roomId;
-      await Message.updateMany(filter, { $set: { 'callInfo.status': 'ended' } });
+    const { roomId, roomName, callSessionId } = req.body || {};
+    if (!roomName && !callSessionId) {
+      return res.status(400).json({ message: 'roomName or callSessionId is required' });
     }
+
+    const filter = { status: { $in: ['ringing', 'active'] } };
+    if (callSessionId && mongoose.isValidObjectId(callSessionId)) {
+      filter._id = callSessionId;
+    } else {
+      filter.roomName = roomName;
+      if (roomId && mongoose.isValidObjectId(roomId)) filter.conversation = roomId;
+    }
+
+    await CallSession.updateMany(filter, {
+      $set: { status: 'ended', endedAt: new Date() }
+    });
 
     return res.json({ ok: true, roomName });
   } catch (err) {

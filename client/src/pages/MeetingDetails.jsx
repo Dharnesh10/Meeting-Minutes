@@ -1,3 +1,4 @@
+// client/src/pages/MeetingDetails.jsx
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { jwtDecode } from 'jwt-decode';
@@ -59,11 +60,13 @@ import {
   FolderOpen,
   Search,
   EventNote,
-  PeopleOutline
+  PeopleOutline,
+  VideocamOutlined
 } from '@mui/icons-material';
 import EndMeetingDialog from '../components/EndMeetingDialog';
 import CreateTaskDialog from '../components/CreateTaskDialog';
 import API_CONFIG from '../config/api';
+import { useCall } from '../context/CallContext';
 
 function TabPanel({ children, value, index, ...other }) {
   if (value !== index) return null;
@@ -264,6 +267,8 @@ export default function MeetingDetails() {
   const navigate = useNavigate();
   const meetingId = searchParams.get('id');
 
+  const { startCall, loading: callLoading } = useCall();
+
   const currentUserId = useMemo(() => getCurrentUserId(), []);
   const token = localStorage.getItem('token');
 
@@ -460,7 +465,6 @@ export default function MeetingDetails() {
                 : prev
             );
             setAttendance((prev) => prev.map((a) => ({ ...a, isCurrentlyActive: false })));
-            // Pull the final locked meeting and attendance snapshot once
             fetchMeeting();
             fetchAttendance();
           } else {
@@ -486,7 +490,6 @@ export default function MeetingDetails() {
     }
   }, [meetingId, token, stopTimers, fetchMeeting, fetchAttendance]);
 
-  // Keep closed ref in sync and stop all timers immediately when closed
   useEffect(() => {
     isMeetingClosedRef.current = isMeetingClosed;
     if (isMeetingClosed) {
@@ -494,7 +497,6 @@ export default function MeetingDetails() {
     }
   }, [isMeetingClosed, stopTimers]);
 
-  // Initial load & reset when switching meetings
   useEffect(() => {
     if (!meetingId) {
       navigate('/');
@@ -522,7 +524,6 @@ export default function MeetingDetails() {
     };
   }, [meetingId, navigate, fetchMeeting, fetchMinutes, fetchAttendance, stopTimers]);
 
-  // Poll minutes & attendance only while meeting is not closed
   useEffect(() => {
     if (!meetingId || !shouldPoll) {
       if (pollingInterval.current) {
@@ -549,7 +550,6 @@ export default function MeetingDetails() {
     };
   }, [meetingId, shouldPoll, pollForUpdates, fetchAttendance, stopTimers]);
 
-  // Send attendance heartbeats only while meeting is started and not closed
   useEffect(() => {
     if (!meetingId || !token || !shouldTrackAttendance) {
       if (heartbeatInterval.current) {
@@ -596,7 +596,6 @@ export default function MeetingDetails() {
         clearInterval(heartbeatInterval.current);
         heartbeatInterval.current = null;
       }
-      // Skip /leave once the meeting is closed so final timestamps aren't overwritten
       if (!isMeetingClosedRef.current && !endingMeetingRef.current) {
         try {
           fetch(`${API_CONFIG.baseURL}/attendance/${meetingId}/leave`, {
@@ -611,7 +610,6 @@ export default function MeetingDetails() {
     };
   }, [meetingId, token, shouldTrackAttendance, stopTimers, fetchMeeting, fetchAttendance]);
 
-  // Countdown until scheduled meeting start time
   useEffect(() => {
     if (!meeting || meeting.meetingStarted || meeting.status !== 'approved' || isMeetingClosed) {
       setCanStartMeeting(false);
@@ -637,6 +635,21 @@ export default function MeetingDetails() {
     const interval = setInterval(checkStartTime, 1000);
     return () => clearInterval(interval);
   }, [meeting, isMeetingClosed]);
+
+  const handleJoinCall = async (audioOnly = false) => {
+    if (!meeting?._id || callLoading) return;
+    try {
+      await startCall({
+        roomId: meeting._id,
+        roomType: 'meeting',
+        title: meeting.meeting_name || 'Meeting Room',
+        audioOnly,
+        isOwner: Boolean(permissions.isCreator)
+      });
+    } catch (err) {
+      showError(err?.message || 'Unable to start call room.');
+    }
+  };
 
   const handleAddMinute = async () => {
     if (!newMinute.trim() || !meeting?.meetingStarted || isMeetingClosed || addingMinute) {
@@ -1171,8 +1184,35 @@ export default function MeetingDetails() {
           </Box>
         </Stack>
 
-        {/* Right Header Badges & Refresh */}
         <Stack direction="row" spacing={0.85} alignItems="center" flexWrap="wrap" useFlexGap>
+          {meeting.status === 'approved' && !isMeetingClosed && (
+            <Button
+              size="small"
+              variant="contained"
+              startIcon={
+                callLoading ? (
+                  <CircularProgress size={14} color="inherit" />
+                ) : (
+                  <VideocamOutlined sx={{ fontSize: '16px !important' }} />
+                )
+              }
+              disabled={callLoading}
+              onClick={() => handleJoinCall(false)}
+              sx={{
+                px: 1.5,
+                minHeight: 30,
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                borderRadius: 1.5,
+                textTransform: 'none',
+                boxShadow: 'none',
+                '&:hover': { boxShadow: 'none' }
+              }}
+            >
+              Join Video Call
+            </Button>
+          )}
+
           <Chip
             size="small"
             icon={
@@ -1486,7 +1526,6 @@ export default function MeetingDetails() {
             alignItems: 'start'
           }}
         >
-          {/* Left Column */}
           <Stack spacing={2}>
             <SectionCard
               icon={<DescriptionOutlined sx={{ fontSize: 18 }} />}
@@ -1508,7 +1547,6 @@ export default function MeetingDetails() {
                 />
               }
             >
-              {/* Schedule Hero Strip */}
               <Box
                 sx={{
                   p: 1.5,
@@ -1592,7 +1630,6 @@ export default function MeetingDetails() {
                 </Box>
               </Box>
 
-              {/* Description */}
               <Box sx={{ mb: 2 }}>
                 <Typography
                   variant="caption"
@@ -1615,7 +1652,6 @@ export default function MeetingDetails() {
 
               <Divider sx={{ mb: 1.75 }} />
 
-              {/* Metadata Grid */}
               <Box
                 sx={{
                   display: 'grid',
@@ -1713,7 +1749,6 @@ export default function MeetingDetails() {
               </Box>
             </SectionCard>
 
-            {/* Agenda Card */}
             {Array.isArray(meeting.agenda) && meeting.agenda.length > 0 && (
               <SectionCard
                 icon={<FormatListBulleted sx={{ fontSize: 18 }} />}
@@ -1799,7 +1834,6 @@ export default function MeetingDetails() {
             )}
           </Stack>
 
-          {/* Right Column */}
           <Stack spacing={2}>
             <SectionCard
               icon={<RecordVoiceOverOutlined sx={{ fontSize: 18 }} />}
@@ -2238,7 +2272,6 @@ export default function MeetingDetails() {
             </Stack>
           )}
 
-          {/* Add Minute Composer */}
           {permissions.canTakeMinutes && !isMeetingClosed && (
             <Box sx={{ mt: 2.25 }}>
               <Divider sx={{ mb: 2 }} />
@@ -2329,7 +2362,6 @@ export default function MeetingDetails() {
       {/* Tab 2: Attendance */}
       <TabPanel value={currentTab} index={2}>
         <Stack spacing={2}>
-          {/* Summary Strip */}
           <Box
             sx={{
               display: 'grid',
@@ -2839,7 +2871,7 @@ export default function MeetingDetails() {
         </DialogActions>
       </Dialog>
 
-      {/* Confirm Action Dialog (Delete Minute / Remove Scribe) */}
+      {/* Confirm Action Dialog */}
       <Dialog
         open={Boolean(confirmDialog)}
         onClose={() => !confirmBusy && setConfirmDialog(null)}

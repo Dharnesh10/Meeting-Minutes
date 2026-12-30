@@ -14,6 +14,7 @@ import { AdminPanelSettingsOutlined, DashboardOutlined } from '@mui/icons-materi
 import ThemeProvider, { useThemeToggle } from './components/ThemeProvider';
 import SeasonalBackground from './components/SeasonalBackground';
 import { CallProvider } from './context/CallContext';
+import CallRoomDialog from './components/CallRoomDialog';
 import Sidebar from './components/Sidebar';
 import Navbar from './components/Navbar';
 import Home from './components/Home';
@@ -221,6 +222,8 @@ function AppContent() {
           )}
         </Box>
       </Box>
+
+      <CallRoomDialog />
     </Box>
   );
 }

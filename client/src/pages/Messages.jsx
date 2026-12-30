@@ -1,3 +1,4 @@
+// client/src/pages/Messages.jsx
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { jwtDecode } from 'jwt-decode';
 import axios from '../config/axios';
@@ -443,15 +444,7 @@ function MessageAttachmentView({
 
 export default function Messages() {
   const currentUserId = getCurrentUserId();
-  const {
-    activeCall,
-    activeConversationCalls,
-    setMinimized,
-    startingCall,
-    startCall,
-    joinCall,
-    getActiveCallForConversation
-  } = useCall();
+  const { activeCall, endCall, loading: callLoading, startCall } = useCall();
 
   const [conversations, setConversations] = useState([]);
   const [loadingConversations, setLoadingConversations] = useState(true);
@@ -470,13 +463,13 @@ export default function Messages() {
   // Voice note recording
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [voiceDraft, setVoiceDraft] = useState(null); // { file, url, duration }
+  const [voiceDraft, setVoiceDraft] = useState(null);
 
   // Reply / Edit / Delete / Highlight states
   const [replyingTo, setReplyingTo] = useState(null);
   const [editingMessage, setEditingMessage] = useState(null);
   const [savingEdit, setSavingEdit] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState(null); // { type, messageId, attachmentId, label }
+  const [deleteConfirm, setDeleteConfirm] = useState(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [deletingAttachmentId, setDeletingAttachmentId] = useState(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState(null);
@@ -512,7 +505,7 @@ export default function Messages() {
   const audioChunksRef = useRef([]);
   const recordingTimerRef = useRef(null);
   const recordingSecondsRef = useRef(0);
-  const recordActionRef = useRef('cancel'); // 'cancel' | 'preview' | 'send'
+  const recordActionRef = useRef('cancel');
   const voiceDraftUrlRef = useRef(null);
 
   useEffect(() => {
@@ -637,7 +630,6 @@ export default function Messages() {
     return () => clearInterval(interval);
   }, [selectedConversation?._id, fetchMessages]);
 
-  // Only scroll to bottom when opening a chat, sending a message, or receiving a new latest message
   useEffect(() => {
     const lastId = messages.length ? messages[messages.length - 1]._id : null;
     const grew = messages.length > prevMessageCountRef.current;
@@ -1057,7 +1049,6 @@ export default function Messages() {
   const handleSendMessage = async () => {
     if (!selectedConversation || uploading || savingEdit) return;
 
-    // Save edit mode
     if (editingMessage) {
       const hasAtt = Array.isArray(editingMessage.attachments) && editingMessage.attachments.length > 0;
       if (!newMessage.trim() && !hasAtt) {
@@ -1087,7 +1078,6 @@ export default function Messages() {
       return;
     }
 
-    // Send attached file / image
     if (selectedFile) {
       const ok = await uploadAttachment(selectedFile, {
         caption: newMessage,
@@ -1101,7 +1091,6 @@ export default function Messages() {
       return;
     }
 
-    // Send plain text (with optional reply)
     if (!newMessage.trim()) return;
     setPageError('');
     try {
@@ -1125,40 +1114,51 @@ export default function Messages() {
     }
   };
 
-  // Call handlers
+  // Daily.co call handlers
   const handleStartConversationCall = async (callType) => {
-    if (!selectedConversation || startingCall) return;
+    if (!selectedConversation || callLoading) return;
+    const title = selectedConversation.isGroup
+      ? selectedConversation.name
+      : isSelfConversation
+        ? 'Personal Meeting Room'
+        : `${otherUser?.firstName || ''} ${otherUser?.lastName || ''}`.trim() || 'Call';
     try {
       await startCall({
-        conversationId: selectedConversation._id,
-        callType,
-        title: selectedConversation.isGroup
-          ? selectedConversation.name
-          : isSelfConversation
-            ? 'Personal Meeting Room'
-            : `${otherUser?.firstName || ''} ${otherUser?.lastName || ''}`.trim()
+        roomId: selectedConversation._id,
+        roomType: 'chat',
+        title,
+        audioOnly: callType === 'audio'
       });
       fetchMessages(selectedConversation._id, false);
       fetchConversations();
-    } catch {
-      // Error toast is handled by CallContext
+    } catch (err) {
+      setPageError(err?.message || 'Failed to start call');
     }
   };
 
   const handleJoinExistingCall = async (callId, callType = 'video') => {
-    if (!callId) return;
-    if (activeCall?._id && String(activeCall._id) === String(callId)) {
-      setMinimized(false);
+    if (activeCall?.url && activeCall?.token) {
       return;
     }
-    await joinCall(callId, { videoMuted: callType === 'audio' });
+    if (!selectedConversation) return;
+    try {
+      await startCall({
+        roomId: selectedConversation._id,
+        roomType: 'chat',
+        title: selectedConversation.name || 'Call Room',
+        audioOnly: callType === 'audio'
+      });
+    } catch (err) {
+      setPageError(err?.message || 'Failed to join call');
+    }
   };
 
   const handleSidebarJoinCall = (liveCall) => {
-    if (!liveCall?._id) return;
-    const conv = conversations.find((c) => String(c._id) === String(liveCall.conversation));
+    if (!liveCall) return;
+    const convId = liveCall.conversation || liveCall.roomId;
+    const conv = conversations.find((c) => String(c._id) === String(convId));
     if (conv) handleSelectConversation(conv);
-    handleJoinExistingCall(liveCall._id, liveCall.callType);
+    handleJoinExistingCall(liveCall._id || liveCall.callId, liveCall.callType);
   };
 
   const handleCallUserFromSidebar = async (user, callType) => {
@@ -1170,9 +1170,10 @@ export default function Messages() {
       const conv = res.data;
       handleSelectConversation(conv);
       await startCall({
-        conversationId: conv._id,
-        callType,
-        title: `${user.firstName || ''} ${user.lastName || ''}`.trim()
+        roomId: conv._id,
+        roomType: 'chat',
+        title: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Call',
+        audioOnly: callType === 'audio'
       });
       fetchConversations();
       fetchMessages(conv._id, false);
@@ -1185,11 +1186,13 @@ export default function Messages() {
   const handleStartInstantMeet = async () => {
     try {
       await startCall({
-        callType: 'video',
-        title: 'Instant Meeting'
+        roomId: `instant-${currentUserId || 'room'}-${Date.now()}`,
+        roomType: 'meeting',
+        title: 'Instant Meeting',
+        audioOnly: false
       });
-    } catch {
-      // Handled by CallContext
+    } catch (err) {
+      setPageError(err?.message || 'Failed to start instant meeting');
     }
   };
 
@@ -1260,14 +1263,19 @@ export default function Messages() {
     selectedConversation?.isGroup &&
     String(selectedConversation.admin?._id || selectedConversation.admin || '') === currentUserId;
 
-  const conversationLiveCall = selectedConversation
-    ? getActiveCallForConversation(selectedConversation._id)
-    : null;
-  const isInConversationLiveCall = Boolean(
-    conversationLiveCall &&
-      activeCall?._id &&
-      String(activeCall._id) === String(conversationLiveCall._id)
-  );
+  const conversationLiveCall =
+    selectedConversation &&
+    activeCall?.roomType === 'chat' &&
+    String(activeCall.roomId) === String(selectedConversation._id)
+      ? {
+          _id: activeCall.roomName || activeCall.roomId,
+          conversation: selectedConversation._id,
+          callType: activeCall.audioOnly ? 'audio' : 'video',
+          joinedCount: 1
+        }
+      : null;
+
+  const isInConversationLiveCall = Boolean(conversationLiveCall);
 
   const reactionTargetMsg = reactionPicker.messageId
     ? messages.find((m) => m._id === reactionPicker.messageId)
@@ -1288,11 +1296,9 @@ export default function Messages() {
         borderRadius: 2
       }}
     >
-      {/* Hidden File & Image Inputs */}
       <input ref={fileInputRef} type="file" hidden onChange={handleFilePicked} />
       <input ref={imageInputRef} type="file" accept="image/*" hidden onChange={handleFilePicked} />
 
-      {/* Separate Message Sidebar */}
       <MessageSidebar
         conversations={conversations}
         selectedConversation={selectedConversation}
@@ -1303,8 +1309,8 @@ export default function Messages() {
         }}
         loadingConversations={loadingConversations}
         onRefreshConversations={fetchConversations}
-        activeConversationCalls={activeConversationCalls}
-        activeCallId={activeCall?._id || null}
+        activeConversationCalls={conversationLiveCall ? [conversationLiveCall] : []}
+        activeCallId={conversationLiveCall?._id || null}
         onJoinCall={handleSidebarJoinCall}
         onCallUser={handleCallUserFromSidebar}
         onStartInstantMeet={handleStartInstantMeet}
@@ -1316,7 +1322,6 @@ export default function Messages() {
         }}
       />
 
-      {/* Chat Area */}
       <Box
         sx={{
           flex: 1,
@@ -1336,7 +1341,6 @@ export default function Messages() {
           </Box>
         ) : (
           <>
-            {/* Chat Header */}
             <Box
               sx={{
                 px: { xs: 1.5, sm: 2.5 },
@@ -1401,7 +1405,7 @@ export default function Messages() {
                       <IconButton
                         size="small"
                         color="success"
-                        disabled={startingCall}
+                        disabled={callLoading}
                         onClick={() => handleStartConversationCall('audio')}
                         sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
                       >
@@ -1416,7 +1420,7 @@ export default function Messages() {
                     <IconButton
                       size="small"
                       color="primary"
-                      disabled={startingCall}
+                      disabled={callLoading}
                       onClick={() => handleStartConversationCall('video')}
                       sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}
                     >
@@ -1456,7 +1460,6 @@ export default function Messages() {
               </Stack>
             </Box>
 
-            {/* Ongoing Live Call Banner */}
             {conversationLiveCall && (
               <Box
                 sx={{
@@ -1482,30 +1485,46 @@ export default function Messages() {
                   />
                   <Typography variant="caption" fontWeight={600} noWrap>
                     Ongoing {conversationLiveCall.callType === 'audio' ? 'audio' : 'video'} call
-                    {conversationLiveCall.joinedCount > 0
-                      ? ` • ${conversationLiveCall.joinedCount} joined`
-                      : ' • Ringing...'}
                   </Typography>
                 </Stack>
-                <Button
-                  size="small"
-                  variant="contained"
-                  color={isInConversationLiveCall ? 'info' : 'success'}
-                  onClick={() =>
-                    handleJoinExistingCall(conversationLiveCall._id, conversationLiveCall.callType)
-                  }
-                  sx={{
-                    px: 1.5,
-                    py: 0.35,
-                    minWidth: 'auto',
-                    fontSize: '0.72rem',
-                    lineHeight: 1.2,
-                    borderRadius: 4,
-                    flexShrink: 0
-                  }}
-                >
-                  {isInConversationLiveCall ? 'Return' : 'Join'}
-                </Button>
+                <Stack direction="row" spacing={0.75}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="info"
+                    onClick={() =>
+                      handleJoinExistingCall(conversationLiveCall._id, conversationLiveCall.callType)
+                    }
+                    sx={{
+                      px: 1.5,
+                      py: 0.35,
+                      minWidth: 'auto',
+                      fontSize: '0.72rem',
+                      lineHeight: 1.2,
+                      borderRadius: 4,
+                      flexShrink: 0
+                    }}
+                  >
+                    {isInConversationLiveCall ? 'In Call' : 'Join'}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="error"
+                    onClick={() => endCall()}
+                    sx={{
+                      px: 1.25,
+                      py: 0.35,
+                      minWidth: 'auto',
+                      fontSize: '0.72rem',
+                      lineHeight: 1.2,
+                      borderRadius: 4,
+                      flexShrink: 0
+                    }}
+                  >
+                    Leave
+                  </Button>
+                </Stack>
               </Box>
             )}
 
@@ -1515,7 +1534,6 @@ export default function Messages() {
               </Alert>
             )}
 
-            {/* Messages Feed */}
             <Box
               sx={{
                 flex: 1,
@@ -1547,10 +1565,11 @@ export default function Messages() {
                   const isCallLive =
                     isCallMessage &&
                     (msg.callInfo.status === 'ringing' || msg.callInfo.status === 'active');
-                  const isUserInThisCall =
+                  const isUserInThisCall = Boolean(
                     isCallMessage &&
-                    activeCall?._id &&
-                    String(activeCall._id) === String(msg.callInfo.callId);
+                      activeCall?.roomType === 'chat' &&
+                      String(activeCall.roomId) === String(selectedConversation._id)
+                  );
                   const showText =
                     !isCallMessage &&
                     msg.text &&
@@ -1601,7 +1620,6 @@ export default function Messages() {
                           gap: 0.5
                         }}
                       >
-                        {/* Message Bubble */}
                         <Paper
                           elevation={0}
                           sx={{
@@ -1617,7 +1635,6 @@ export default function Messages() {
                             color: isMine ? 'white' : 'text.primary'
                           }}
                         >
-                          {/* Quoted Reply Block */}
                           {msg.replyTo && (
                             <Box
                               onClick={() =>
@@ -1672,7 +1689,6 @@ export default function Messages() {
                             </Box>
                           )}
 
-                          {/* Call Card */}
                           {isCallMessage ? (
                             <Stack spacing={1}>
                               <Stack direction="row" spacing={1.25} alignItems="center">
@@ -1750,7 +1766,6 @@ export default function Messages() {
                             </Stack>
                           ) : (
                             <>
-                              {/* Attachments */}
                               {attachments.length > 0 && (
                                 <Stack spacing={0.75} sx={{ mb: showText ? 0.75 : 0, maxWidth: '100%' }}>
                                   {attachments.map((att) => (
@@ -1768,7 +1783,6 @@ export default function Messages() {
                                 </Stack>
                               )}
 
-                              {/* Text Content */}
                               {showText && (
                                 <Typography
                                   variant="body2"
@@ -1784,7 +1798,6 @@ export default function Messages() {
                             </>
                           )}
 
-                          {/* Timestamp + Edited marker */}
                           <Typography
                             variant="caption"
                             sx={{
@@ -1802,7 +1815,6 @@ export default function Messages() {
                           </Typography>
                         </Paper>
 
-                        {/* More Button Hugs Bubble; Quick Actions Fade In Without Shifting Layout */}
                         <Stack
                           direction={isMine ? 'row-reverse' : 'row'}
                           spacing={0.15}
@@ -1884,7 +1896,6 @@ export default function Messages() {
                         </Stack>
                       </Box>
 
-                      {/* Grouped Emoji Reactions */}
                       {groupedReactions.length > 0 && (
                         <Stack
                           direction="row"
@@ -1924,7 +1935,6 @@ export default function Messages() {
               <div ref={messagesEndRef} />
             </Box>
 
-            {/* Editing Banner */}
             {editingMessage && (
               <Box
                 sx={{
@@ -1953,7 +1963,6 @@ export default function Messages() {
               </Box>
             )}
 
-            {/* Reply Banner */}
             {replyingTo && !editingMessage && (
               <Box
                 sx={{
@@ -1988,7 +1997,6 @@ export default function Messages() {
               </Box>
             )}
 
-            {/* Selected File / Image Preview Strip */}
             {selectedFile && !isRecording && !voiceDraft && !editingMessage && (
               <Box
                 sx={{
@@ -2026,7 +2034,6 @@ export default function Messages() {
               </Box>
             )}
 
-            {/* Message Input / Voice Recording Bar */}
             <Box
               sx={{
                 px: 1.5,
@@ -2193,7 +2200,6 @@ export default function Messages() {
         )}
       </Box>
 
-      {/* Message Context Menu */}
       <Menu
         anchorEl={actionMenu.anchorEl}
         open={Boolean(actionMenu.anchorEl && actionMenu.message)}
@@ -2260,7 +2266,6 @@ export default function Messages() {
           )}
       </Menu>
 
-      {/* Composer Emoji Picker */}
       <EmojiPickerPopover
         anchorEl={composerEmojiAnchor}
         open={Boolean(composerEmojiAnchor)}
@@ -2270,7 +2275,6 @@ export default function Messages() {
         showQuickBar={false}
       />
 
-      {/* Message Reaction Emoji Picker */}
       <EmojiPickerPopover
         anchorEl={reactionPicker.anchorEl}
         open={Boolean(reactionPicker.anchorEl && reactionPicker.messageId)}
@@ -2285,7 +2289,6 @@ export default function Messages() {
         activeEmojis={activeReactionEmojis}
       />
 
-      {/* Delete Message / Attachment Confirmation Dialog */}
       <Dialog
         open={Boolean(deleteConfirm)}
         onClose={() => !deletingBusy && setDeleteConfirm(null)}
@@ -2315,7 +2318,6 @@ export default function Messages() {
         </DialogActions>
       </Dialog>
 
-      {/* Full-size Image Preview Dialog */}
       <Dialog
         open={Boolean(previewImage)}
         onClose={() => setPreviewImage(null)}
@@ -2354,7 +2356,6 @@ export default function Messages() {
         </DialogActions>
       </Dialog>
 
-      {/* Manage Group Dialog */}
       {selectedConversation?.isGroup && (
         <Dialog open={manageDialogOpen} onClose={() => setManageDialogOpen(false)} maxWidth="sm" fullWidth>
           <DialogTitle>{selectedConversation.name} — Group Info</DialogTitle>

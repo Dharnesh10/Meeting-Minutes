@@ -8,6 +8,7 @@
     "joi": "^18.0.2",
     "joi-password-complexity": "^5.2.0",
     "jsonwebtoken": "^9.0.3",
+    "livekit-server-sdk": "^2.21.0",
     "mongoose": "^9.1.6",
     "multer": "^2.5.0",
     "mysql": "^2.18.1",

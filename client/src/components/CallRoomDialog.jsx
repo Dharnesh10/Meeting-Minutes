@@ -1,6 +1,7 @@
 // client/src/components/CallRoomDialog.jsx
-import React, { useEffect, useRef, useState } from 'react';
-import DailyIframe from '@daily-co/daily-js';
+import React, { useState } from 'react';
+import { LiveKitRoom, VideoConference } from '@livekit/components-react';
+import '@livekit/components-styles';
 import {
   Dialog,
   DialogTitle,
@@ -10,8 +11,7 @@ import {
   Typography,
   Chip,
   Alert,
-  Box,
-  CircularProgress
+  Box
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { Close, VideocamOutlined, MicNoneOutlined } from '@mui/icons-material';
@@ -21,113 +21,13 @@ export default function CallRoomDialog() {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
   const { activeCall, endCall, error, clearError } = useCall();
-
-  // State-backed ref so the effect re-runs as soon as the Dialog portal attaches the DOM node
-  const [containerEl, setContainerEl] = useState(null);
-  const callFrameRef = useRef(null);
   const [callError, setCallError] = useState('');
-  const [joining, setJoining] = useState(false);
 
   const open = Boolean(activeCall?.url && activeCall?.token);
 
-  useEffect(() => {
-    if (!open || !containerEl) return;
-
-    let cancelled = false;
-    setCallError('');
-    setJoining(true);
-
-    // Ensure any stale iframe from a previous call or StrictMode pass is cleared
-    if (callFrameRef.current) {
-      try {
-        callFrameRef.current.destroy();
-      } catch {
-        // Ignore cleanup errors
-      }
-      callFrameRef.current = null;
-    }
-    containerEl.innerHTML = '';
-
-    let callFrame;
-    try {
-      callFrame = DailyIframe.createFrame(containerEl, {
-        showLeaveButton: true,
-        showFullscreenButton: true,
-        iframeStyle: {
-          width: '100%',
-          height: '100%',
-          border: '0',
-          borderRadius: '8px'
-        }
-      });
-      callFrameRef.current = callFrame;
-    } catch (err) {
-      setJoining(false);
-      setCallError(err?.message || 'Unable to initialize the video frame.');
-      return;
-    }
-
-    const handleJoined = () => {
-      if (!cancelled) setJoining(false);
-    };
-
-    const handleLeftMeeting = () => {
-      if (!cancelled) {
-        setJoining(false);
-        endCall();
-      }
-    };
-
-    const handleError = (ev) => {
-      if (!cancelled) {
-        setJoining(false);
-        setCallError(ev?.errorMsg || ev?.error?.msg || 'Unable to connect to the call room.');
-      }
-    };
-
-    callFrame.on('joined-meeting', handleJoined);
-    callFrame.on('left-meeting', handleLeftMeeting);
-    callFrame.on('error', handleError);
-
-    callFrame
-      .join({
-        url: activeCall.url,
-        token: activeCall.token,
-        startVideoOff: Boolean(activeCall.audioOnly)
-      })
-      .then(() => {
-        if (!cancelled) setJoining(false);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setJoining(false);
-          setCallError(err?.message || 'Failed to join Daily call room.');
-        }
-      });
-
-    return () => {
-      cancelled = true;
-      if (callFrame) {
-        callFrame.off('joined-meeting', handleJoined);
-        callFrame.off('left-meeting', handleLeftMeeting);
-        callFrame.off('error', handleError);
-        callFrame.destroy().catch(() => {});
-      }
-      if (callFrameRef.current === callFrame) {
-        callFrameRef.current = null;
-      }
-    };
-  }, [open, containerEl, activeCall?.url, activeCall?.token, activeCall?.audioOnly, endCall]);
-
   const handleClose = () => {
     setCallError('');
-    setJoining(false);
     clearError?.();
-    if (callFrameRef.current) {
-      callFrameRef.current.leave().catch(() => {});
-      callFrameRef.current.destroy().catch(() => {});
-      callFrameRef.current = null;
-    }
     endCall();
   };
 
@@ -233,43 +133,31 @@ export default function CallRoomDialog() {
         )}
 
         <Box
+          data-lk-theme="default"
           sx={{
-            position: 'relative',
             width: '100%',
-            height: { xs: 420, sm: 540, md: 620 },
+            height: { xs: 460, sm: 580, md: 660 },
             borderRadius: 2,
             overflow: 'hidden',
             border: '1px solid',
             borderColor: 'divider',
-            bgcolor: 'background.default'
+            bgcolor: '#111'
           }}
         >
-          {joining && !callError && (
-            <Stack
-              alignItems="center"
-              justifyContent="center"
-              spacing={1.25}
-              sx={{
-                position: 'absolute',
-                inset: 0,
-                zIndex: 1,
-                bgcolor: 'background.default'
-              }}
+          {open && (
+            <LiveKitRoom
+              serverUrl={activeCall.url}
+              token={activeCall.token}
+              connect={true}
+              audio={true}
+              video={!activeCall.audioOnly}
+              onDisconnected={handleClose}
+              onError={(err) => setCallError(err?.message || 'Unable to connect to call room.')}
+              style={{ height: '100%', width: '100%' }}
             >
-              <CircularProgress size={26} />
-              <Typography variant="caption" color="text.secondary">
-                Connecting to call room...
-              </Typography>
-            </Stack>
+              <VideoConference />
+            </LiveKitRoom>
           )}
-
-          <Box
-            ref={setContainerEl}
-            sx={{
-              width: '100%',
-              height: '100%'
-            }}
-          />
         </Box>
       </DialogContent>
     </Dialog>

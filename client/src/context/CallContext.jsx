@@ -29,13 +29,15 @@ export function CallProvider({ children }) {
         }
 
         const session = {
-          provider: 'daily',
+          provider: 'livekit',
           roomId,
           roomType,
           roomName: data.roomName,
-          title,
           url: data.url,
           token: data.token,
+          userName: data.userName,
+          userId: data.userId,
+          title,
           audioOnly: Boolean(audioOnly)
         };
         setActiveCall(session);
@@ -50,23 +52,10 @@ export function CallProvider({ children }) {
     []
   );
 
-  const endCall = useCallback(async ({ deleteRoomOnServer = false } = {}) => {
-    const current = activeCall;
+  const endCall = useCallback(() => {
     setActiveCall(null);
     setError('');
-
-    if (deleteRoomOnServer && current?.roomName) {
-      try {
-        const token = localStorage.getItem('token');
-        await fetch(`${API_CONFIG.baseURL}/calls/rooms/${encodeURIComponent(current.roomName)}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${token}` }
-        });
-      } catch {
-        // Ignore cleanup errors on leave
-      }
-    }
-  }, [activeCall]);
+  }, []);
 
   return (
     <CallContext.Provider

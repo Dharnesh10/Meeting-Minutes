@@ -549,59 +549,85 @@ export default function AdminDashboard() {
     setUserDialog({ open: true, mode: 'create', user: null });
   };
 
-  const openEditUser = (u) => {
-    setUserForm({
-      firstName: u.firstName || '',
-      lastName: u.lastName || '',
-      email: u.email || '',
-      password: '',
-      facultyId: u.facultyId || '',
-      departmentId: u.department?._id || '',
-      positionId: u.position?._id || ''
+ const openEditUser = (u) => {
+  const userPosId = String(u.position?._id || u.position || '');
+  const userRole = String(u.role || '').trim().toLowerCase();
+
+  const matchedPos =
+    positions.find((p) => String(p._id) === userPosId) ||
+    positions.find((p) => String(p.name || '').trim().toLowerCase() === userRole);
+
+  setShowUserPw(false);
+  setUserForm({
+    firstName: u.firstName || '',
+    lastName: u.lastName || '',
+    email: u.email || '',
+    password: '',
+    facultyId: u.facultyId || '',
+    departmentId: String(u.department?._id || u.department || ''),
+    positionId: matchedPos ? String(matchedPos._id) : u.role ? `role:${u.role}` : ''
+  });
+  setUserDialog({ open: true, mode: 'edit', user: u });
+};
+
+const submitUser = async (hodOverride = null) => {
+  setBusy(true);
+  setError('');
+
+  const isCreate = userDialog.mode === 'create';
+  const rawPos = String(userForm.positionId || '');
+  const isLegacyRoleValue = rawPos.startsWith('role:');
+  const selectedPos = !isLegacyRoleValue
+    ? positions.find((p) => String(p._id) === rawPos)
+    : null;
+
+  const body = {
+    firstName: userForm.firstName.trim(),
+    lastName: userForm.lastName.trim(),
+    email: userForm.email.trim(),
+    facultyId: userForm.facultyId.trim(),
+    departmentId: userForm.departmentId || null,
+    ...(isLegacyRoleValue
+      ? { role: rawPos.slice(5) }
+      : {
+          positionId: rawPos || null,
+          ...(selectedPos?.name ? { role: selectedPos.name } : {})
+        }),
+    ...(isCreate ? { password: userForm.password } : {}),
+    ...(hodOverride || {})
+  };
+
+  try {
+    await apiFetch(isCreate ? '/users' : `/users/${userDialog.user._id}`, {
+      method: isCreate ? 'POST' : 'PATCH',
+      body: JSON.stringify(body)
     });
-    setUserDialog({ open: true, mode: 'edit', user: u });
-  };
-
-  const submitUser = async (hodOverride = null) => {
-    setBusy(true);
-    setError('');
-    const isCreate = userDialog.mode === 'create';
-    const body = {
-      firstName: userForm.firstName.trim(),
-      lastName: userForm.lastName.trim(),
-      email: userForm.email.trim(),
-      facultyId: userForm.facultyId.trim(),
-      departmentId: userForm.departmentId || null,
-      positionId: userForm.positionId || null,
-      ...(isCreate ? { password: userForm.password } : {}),
-      ...(hodOverride || {})
-    };
-
-    try {
-      await apiFetch(isCreate ? '/users' : `/users/${userDialog.user._id}`, {
-        method: isCreate ? 'POST' : 'PATCH',
-        body: JSON.stringify(body)
+    setUserDialog({ open: false, mode: 'create', user: null });
+    setHodConflict({
+      open: false,
+      info: null,
+      demoteToPositionId: '',
+      reassignPendingApprovals: true,
+      retry: null
+    });
+    notifySuccess(isCreate ? 'User account created.' : 'User account updated.');
+    await loadAll();
+  } catch (err) {
+    if (err.status === 409 && err.data?.code === 'HOD_EXISTS') {
+      setHodConflict({
+        open: true,
+        info: err.data,
+        demoteToPositionId: defaultDemotePositionId,
+        reassignPendingApprovals: true,
+        retry: (overridePayload) => submitUser(overridePayload)
       });
-      setUserDialog({ open: false, mode: 'create', user: null });
-      setHodConflict({ open: false, info: null, demoteToPositionId: '', reassignPendingApprovals: true, retry: null });
-      notifySuccess(isCreate ? 'User account created.' : 'User account updated.');
-      await loadAll();
-    } catch (err) {
-      if (err.status === 409 && err.data?.code === 'HOD_EXISTS') {
-        setHodConflict({
-          open: true,
-          info: err.data,
-          demoteToPositionId: defaultDemotePositionId,
-          reassignPendingApprovals: true,
-          retry: (overridePayload) => submitUser(overridePayload)
-        });
-      } else {
-        setError(err.message);
-      }
-    } finally {
-      setBusy(false);
+    } else {
+      setError(err.message);
     }
-  };
+  } finally {
+    setBusy(false);
+  }
+};
 
   const submitPasswordReset = async () => {
     if (!pwDialog.user?._id || pwDialog.newPassword.length < 6) {

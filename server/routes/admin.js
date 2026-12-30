@@ -156,6 +156,49 @@ function userHoldsEffectiveApproval(user, positionDoc) {
   );
 }
 
+function handleUserDuplicateKeyError(res, err, fallback = {}) {
+  if (err?.code !== 11000) return false;
+
+  const keyPattern = err.keyPattern || {};
+  const keyValue = err.keyValue || {};
+  const dupField =
+    Object.keys(keyPattern)[0] ||
+    Object.keys(keyValue)[0] ||
+    (typeof err.message === 'string' && err.message.includes('facultyId')
+      ? 'facultyId'
+      : typeof err.message === 'string' && err.message.includes('email')
+        ? 'email'
+        : '');
+
+  if (dupField === 'facultyId') {
+    const val = keyValue.facultyId || fallback.facultyId || '';
+    res.status(409).json({
+      code: 'DUPLICATE_FACULTY_ID',
+      message: val
+        ? `Faculty ID "${val}" is already assigned to another account. Please use a different Faculty ID.`
+        : 'This Faculty ID is already assigned to another account. Please use a different Faculty ID.'
+    });
+    return true;
+  }
+
+  if (dupField === 'email') {
+    const val = keyValue.email || fallback.email || '';
+    res.status(409).json({
+      code: 'DUPLICATE_EMAIL',
+      message: val
+        ? `Email "${val}" is already registered. Use Reset Password or Edit instead.`
+        : 'This email is already registered. Use Reset Password or Edit instead.'
+    });
+    return true;
+  }
+
+  res.status(409).json({
+    code: 'DUPLICATE_KEY',
+    message: `Duplicate value for ${dupField || 'user field'}.`
+  });
+  return true;
+}
+
 async function demotePreviousHod({
   previousHodId,
   newHodId,
@@ -309,16 +352,52 @@ router.get('/overview', async (req, res) => {
  * ========================== */
 router.get('/positions', async (req, res) => {
   try {
-    const positions = await Position.find({}).sort({ hierarchyLevel: 1, name: 1 }).lean();
+    let positions = await Position.find({}).sort({ hierarchyLevel: 1, name: 1 }).lean();
+
+    // Auto-seed defaults on first load if no Position docs exist yet
+    if (positions.length === 0) {
+      for (const def of DEFAULT_POSITIONS) {
+        await Position.updateOne(
+          { name: new RegExp(`^${def.name}$`, 'i') },
+          { $setOnInsert: def },
+          { upsert: true }
+        );
+      }
+      positions = await Position.find({}).sort({ hierarchyLevel: 1, name: 1 }).lean();
+    }
+
+    const knownNames = new Set(positions.map((p) => String(p.name || '').trim().toLowerCase()));
+    const distinctRoles = await User.distinct('role', { role: { $nin: [null, ''] } });
+
+    const syntheticPositions = distinctRoles
+      .filter((r) => !knownNames.has(String(r || '').trim().toLowerCase()))
+      .map((roleName, idx) => ({
+        _id: `role:${roleName}`,
+        name: roleName,
+        code: '',
+        description: 'Existing user role (not yet in Position collection)',
+        hierarchyLevel: 90 + idx,
+        permissions: {
+          canApproveMeetings: /^(hod|admin)$/i.test(roleName),
+          isHodLevel: /^hod$/i.test(roleName),
+          isActingHod: /acting hod/i.test(roleName),
+          isAdmin: /^admin$/i.test(roleName)
+        },
+        isSystem: false,
+        isLegacyRole: true
+      }));
+
+    const combined = [...positions, ...syntheticPositions];
     const enriched = await Promise.all(
-      positions.map(async (pos) => {
-        const userCount = await User.countDocuments({
-          $or: [{ position: pos._id }, { role: pos.name }],
-          isActive: { $ne: false }
-        });
+      combined.map(async (pos) => {
+        const query = pos.isLegacyRole
+          ? { role: pos.name, isActive: { $ne: false } }
+          : { $or: [{ position: pos._id }, { role: pos.name }], isActive: { $ne: false } };
+        const userCount = await User.countDocuments(query);
         return { ...pos, userCount };
       })
     );
+
     res.json(enriched);
   } catch (err) {
     console.error('[Admin GET /positions]', err);
@@ -720,14 +799,15 @@ router.get('/users', async (req, res) => {
 
 // Admin Signup (create new user)
 router.post('/users', async (req, res) => {
+  const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+  const cleanFacultyId = String(req.body?.facultyId || '').trim().toUpperCase();
+
   try {
     const Department = getDepartmentModel();
     const {
       firstName,
       lastName,
-      email,
       password,
-      facultyId,
       departmentId,
       positionId,
       role,
@@ -739,7 +819,6 @@ router.post('/users', async (req, res) => {
 
     const cleanFirst = String(firstName || '').trim();
     const cleanLast = String(lastName || '').trim();
-    const cleanEmail = String(email || '').trim().toLowerCase();
 
     if (!cleanFirst || !cleanLast || !cleanEmail || !password) {
       return res.status(400).json({
@@ -750,10 +829,11 @@ router.post('/users', async (req, res) => {
       return res.status(400).json({ message: 'Password must be at least 6 characters' });
     }
 
-    const existingUser = await User.findOne({ email: cleanEmail });
+    const existingUser = await User.findOne({ email: cleanEmail }).select('firstName lastName email');
     if (existingUser) {
       return res.status(409).json({
-        message: 'An account with this email already exists. Use Reset Password or Edit instead.'
+        code: 'DUPLICATE_EMAIL',
+        message: `Email "${cleanEmail}" is already registered to ${existingUser.firstName} ${existingUser.lastName}. Use Reset Password or Edit instead.`
       });
     }
 
@@ -771,9 +851,18 @@ router.post('/users', async (req, res) => {
       return res.status(400).json({ message: 'Department is required' });
     }
 
-    const cleanFacultyId = String(facultyId || '').trim().toUpperCase();
     if (!cleanFacultyId) {
       return res.status(400).json({ message: 'Faculty / Staff ID is required' });
+    }
+
+    const existingFaculty = await User.findOne({ facultyId: cleanFacultyId }).select(
+      'firstName lastName email facultyId'
+    );
+    if (existingFaculty) {
+      return res.status(409).json({
+        code: 'DUPLICATE_FACULTY_ID',
+        message: `Faculty ID "${cleanFacultyId}" is already assigned to ${existingFaculty.firstName} ${existingFaculty.lastName} (${existingFaculty.email}).`
+      });
     }
 
     const isPromotingToHod = Boolean(posDoc?.permissions?.isHodLevel);
@@ -842,6 +931,9 @@ router.post('/users', async (req, res) => {
 
     res.status(201).json(safeUser);
   } catch (err) {
+    if (handleUserDuplicateKeyError(res, err, { email: cleanEmail, facultyId: cleanFacultyId })) {
+      return;
+    }
     console.error('[Admin POST /users]', err);
     res.status(500).json({ message: err.message || 'Failed to create user' });
   }
@@ -849,6 +941,9 @@ router.post('/users', async (req, res) => {
 
 // Edit user (name, email, facultyId, department, position + HOD replacement workflow)
 router.patch('/users/:id', async (req, res) => {
+  const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+  const cleanFacultyId = String(req.body?.facultyId || '').trim().toUpperCase();
+
   try {
     const Department = getDepartmentModel();
     const user = await User.findById(req.params.id).populate('position');
@@ -857,8 +952,6 @@ router.patch('/users/:id', async (req, res) => {
     const {
       firstName,
       lastName,
-      email,
-      facultyId,
       phone,
       departmentId,
       positionId,
@@ -899,15 +992,31 @@ router.patch('/users/:id', async (req, res) => {
       });
     }
 
-    if (typeof email === 'string' && email.trim()) {
-      const normalized = email.trim().toLowerCase();
-      if (normalized !== user.email) {
-        const dup = await User.findOne({ email: normalized, _id: { $ne: user._id } });
-        if (dup) {
-          return res.status(409).json({ message: 'Another account already uses this email' });
-        }
-        user.email = normalized;
+    if (cleanEmail && cleanEmail !== user.email) {
+      const dup = await User.findOne({ email: cleanEmail, _id: { $ne: user._id } }).select(
+        'firstName lastName'
+      );
+      if (dup) {
+        return res.status(409).json({
+          code: 'DUPLICATE_EMAIL',
+          message: `Email "${cleanEmail}" is already used by ${dup.firstName} ${dup.lastName}.`
+        });
       }
+      user.email = cleanEmail;
+    }
+
+    if (cleanFacultyId && cleanFacultyId !== user.facultyId) {
+      const dupFaculty = await User.findOne({
+        facultyId: cleanFacultyId,
+        _id: { $ne: user._id }
+      }).select('firstName lastName email');
+      if (dupFaculty) {
+        return res.status(409).json({
+          code: 'DUPLICATE_FACULTY_ID',
+          message: `Faculty ID "${cleanFacultyId}" is already assigned to ${dupFaculty.firstName} ${dupFaculty.lastName} (${dupFaculty.email}).`
+        });
+      }
+      user.facultyId = cleanFacultyId;
     }
 
     const prevDeptId = user.department ? String(user.department) : '';
@@ -917,9 +1026,6 @@ router.patch('/users/:id', async (req, res) => {
 
     if (typeof firstName === 'string' && firstName.trim()) user.firstName = firstName.trim();
     if (typeof lastName === 'string' && lastName.trim()) user.lastName = lastName.trim();
-    if (typeof facultyId === 'string' && facultyId.trim()) {
-      user.facultyId = facultyId.trim().toUpperCase();
-    }
     if (typeof phone === 'string') user.phone = phone.trim();
 
     if (departmentId !== undefined && targetDept) {
@@ -979,6 +1085,9 @@ router.patch('/users/:id', async (req, res) => {
 
     res.json(updated);
   } catch (err) {
+    if (handleUserDuplicateKeyError(res, err, { email: cleanEmail, facultyId: cleanFacultyId })) {
+      return;
+    }
     console.error('[Admin PATCH /users/:id]', err);
     res.status(500).json({ message: err.message || 'Failed to update user' });
   }

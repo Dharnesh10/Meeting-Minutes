@@ -104,10 +104,10 @@ router.post('/token', auth, async (req, res) => {
           status: { $in: ['ringing', 'active'] }
         }).sort({ createdAt: -1 });
 
-        if (!session && !joiningOnly) {
-          const callType = audioOnly ? 'audio' : 'video';
-          const title = `${userName} started a ${callType} call`;
+        const callType = audioOnly ? 'audio' : 'video';
+        const title = `${userName} started a ${callType} call`;
 
+        if (!session && !joiningOnly) {
           session = await CallSession.create({
             conversation: conv._id,
             host: userId,
@@ -129,15 +129,24 @@ router.post('/token', auth, async (req, res) => {
             text: audioOnly ? '📞 Audio call' : '📹 Video call'
           });
 
-          await MessageMeta.create({
-            conversation: conv._id,
-            message: msg._id,
-            callInfo: {
-              callId: session._id,
-              callType,
-              title
-            }
-          });
+          await MessageMeta.findOneAndUpdate(
+            { message: msg._id },
+            {
+              $setOnInsert: {
+                conversation: conv._id,
+                message: msg._id
+              },
+              $set: {
+                callInfo: {
+                  callId: session._id,
+                  callType,
+                  roomName,
+                  title
+                }
+              }
+            },
+            { upsert: true, new: true, runValidators: true }
+          );
 
           conv.lastMessage = msg._id;
           await conv.save();
@@ -179,15 +188,16 @@ router.get('/incoming', auth, async (req, res) => {
     const convIds = convs.map((c) => c._id);
     const convMap = new Map(convs.map((c) => [String(c._id), c]));
     const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
+    const userObjectId = new mongoose.Types.ObjectId(userId);
 
     const session = await CallSession.findOne({
       conversation: { $in: convIds },
-      host: { $ne: userId },
+      host: { $ne: userObjectId },
       status: { $in: ['ringing', 'active'] },
       createdAt: { $gte: fiveMinAgo },
       participants: {
         $not: {
-          $elemMatch: { user: new mongoose.Types.ObjectId(userId), status: 'declined' }
+          $elemMatch: { user: userObjectId, status: 'declined' }
         }
       }
     })
@@ -197,7 +207,6 @@ router.get('/incoming', auth, async (req, res) => {
 
     if (!session) return res.json({ call: null });
 
-    // Do not ring if this user is already joined in the session
     const myEntry = (session.participants || []).find((p) => String(p.user) === userId);
     if (myEntry?.status === 'joined') {
       return res.json({ call: null });

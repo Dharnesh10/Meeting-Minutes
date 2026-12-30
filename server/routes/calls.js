@@ -56,7 +56,12 @@ router.post('/token', auth, async (req, res) => {
     }
 
     const userId = String(req.user.id || req.user._id);
-    const user = await User.findById(userId).select('firstName lastName email role isActive');
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+    const userObjectId = new mongoose.Types.ObjectId(userId);
+
+    const user = await User.findById(userObjectId).select('firstName lastName email role isActive');
     if (!user) return res.status(404).json({ message: 'User not found' });
     if (user.isActive === false) return res.status(403).json({ message: 'Account is deactivated' });
 
@@ -96,7 +101,8 @@ router.post('/token', auth, async (req, res) => {
     let callSessionId = null;
 
     if (roomType === 'chat' && mongoose.isValidObjectId(roomId)) {
-      const conv = await Conversation.findById(roomId).select('participants name isGroup');
+      const convObjectId = new mongoose.Types.ObjectId(roomId);
+      const conv = await Conversation.findById(convObjectId).select('participants name isGroup');
       if (conv) {
         let session = await CallSession.findOne({
           conversation: conv._id,
@@ -110,7 +116,7 @@ router.post('/token', auth, async (req, res) => {
         if (!session && !joiningOnly) {
           session = await CallSession.create({
             conversation: conv._id,
-            host: userId,
+            host: userObjectId,
             roomName,
             callType,
             title,
@@ -125,7 +131,7 @@ router.post('/token', auth, async (req, res) => {
 
           const msg = await Message.create({
             conversation: conv._id,
-            sender: userId,
+            sender: userObjectId,
             text: audioOnly ? '📞 Audio call' : '📹 Video call'
           });
 
@@ -139,8 +145,8 @@ router.post('/token', auth, async (req, res) => {
               $set: {
                 callInfo: {
                   callId: session._id,
-                  callType,
                   roomName,
+                  callType,
                   title
                 }
               }
@@ -151,7 +157,7 @@ router.post('/token', auth, async (req, res) => {
           conv.lastMessage = msg._id;
           await conv.save();
         } else if (session) {
-          upsertParticipant(session, userId, 'joined');
+          upsertParticipant(session, userObjectId, 'joined');
           session.status = 'active';
           await session.save();
         }
@@ -180,7 +186,10 @@ router.post('/token', auth, async (req, res) => {
 router.get('/incoming', auth, async (req, res) => {
   try {
     const userId = String(req.user.id || req.user._id);
-    const convs = await Conversation.find({ participants: userId })
+    if (!mongoose.isValidObjectId(userId)) return res.json({ call: null });
+    const userObjectId = new mongoose.Types.ObjectId(userId);
+
+    const convs = await Conversation.find({ participants: userObjectId })
       .select('_id name isGroup')
       .lean();
     if (!convs.length) return res.json({ call: null });
@@ -188,7 +197,6 @@ router.get('/incoming', auth, async (req, res) => {
     const convIds = convs.map((c) => c._id);
     const convMap = new Map(convs.map((c) => [String(c._id), c]));
     const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
-    const userObjectId = new mongoose.Types.ObjectId(userId);
 
     const session = await CallSession.findOne({
       conversation: { $in: convIds },
@@ -240,11 +248,15 @@ router.get('/incoming', auth, async (req, res) => {
 router.post('/decline', auth, async (req, res) => {
   try {
     const userId = String(req.user.id || req.user._id);
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(400).json({ message: 'Invalid user ID' });
+    }
+    const userObjectId = new mongoose.Types.ObjectId(userId);
     const { callSessionId, roomName } = req.body || {};
 
     const filter = {};
     if (callSessionId && mongoose.isValidObjectId(callSessionId)) {
-      filter._id = callSessionId;
+      filter._id = new mongoose.Types.ObjectId(callSessionId);
     } else if (roomName) {
       filter.roomName = roomName;
     } else {
@@ -254,7 +266,7 @@ router.post('/decline', auth, async (req, res) => {
     const session = await CallSession.findOne(filter);
     if (!session) return res.json({ ok: true });
 
-    upsertParticipant(session, userId, 'declined');
+    upsertParticipant(session, userObjectId, 'declined');
     await session.save();
 
     return res.json({ ok: true });
@@ -274,17 +286,23 @@ router.post('/end', auth, async (req, res) => {
 
     const filter = { status: { $in: ['ringing', 'active'] } };
     if (callSessionId && mongoose.isValidObjectId(callSessionId)) {
-      filter._id = callSessionId;
+      filter._id = new mongoose.Types.ObjectId(callSessionId);
     } else {
       filter.roomName = roomName;
-      if (roomId && mongoose.isValidObjectId(roomId)) filter.conversation = roomId;
+      if (roomId && mongoose.isValidObjectId(roomId)) {
+        filter.conversation = new mongoose.Types.ObjectId(roomId);
+      }
     }
 
-    await CallSession.updateMany(filter, {
+    const result = await CallSession.updateMany(filter, {
       $set: { status: 'ended', endedAt: new Date() }
     });
 
-    return res.json({ ok: true, roomName });
+    return res.json({
+      ok: true,
+      roomName: roomName || null,
+      endedCount: result.modifiedCount ?? 0
+    });
   } catch (err) {
     console.error('[POST /api/calls/end]', err);
     return res.status(500).json({ message: err.message || 'Failed to end call' });

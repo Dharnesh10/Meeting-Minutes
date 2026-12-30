@@ -54,11 +54,10 @@ const departmentSchema = new mongoose.Schema(
 );
 
 // Fallback so creating a department with only { name, code } never fails validation
-departmentSchema.pre('validate', function (next) {
+departmentSchema.pre('validate', function () {
   if ((!this.fullName || !this.fullName.trim()) && this.name) {
     this.fullName = this.name.trim();
   }
-  next();
 });
 
 // Check whether the department currently has an unexpired Acting HOD

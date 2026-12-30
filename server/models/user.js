@@ -161,13 +161,13 @@ userSchema.methods.generateAuthToken = function () {
 };
 
 // Sync privilege flags cleanly on save while allowing demotions and deactivation
-userSchema.pre('save', function (next) {
+userSchema.pre('save', function () {
   if (this.isActive === false) {
     this.canApproveMeetings = false;
     this.isActingHod = false;
     this.actingHodDepartment = null;
     this.actingHodUntil = null;
-    return next();
+    return;
   }
 
   if (this.role === 'Admin') {
@@ -177,8 +177,6 @@ userSchema.pre('save', function (next) {
   if (this.role === 'HOD' || this.role === 'Admin' || this.hasActiveActingHod()) {
     this.canApproveMeetings = true;
   }
-
-  next();
 });
 
 const User = mongoose.models.User || mongoose.model('User', userSchema);

@@ -57,7 +57,7 @@ async function getOrCreateDailyRoom(roomName, expSeconds) {
 
   return dailyRequest('/rooms', 'POST', {
     name: roomName,
-    privacy: 'private',
+    privacy: 'public',
     properties: {
       exp: expSeconds,
       enable_chat: true,

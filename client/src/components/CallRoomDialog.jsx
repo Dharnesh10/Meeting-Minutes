@@ -10,7 +10,8 @@ import {
   Typography,
   Chip,
   Alert,
-  Box
+  Box,
+  CircularProgress
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { Close, VideocamOutlined, MicNoneOutlined } from '@mui/icons-material';
@@ -21,39 +22,70 @@ export default function CallRoomDialog() {
   const isDark = theme.palette.mode === 'dark';
   const { activeCall, endCall, error, clearError } = useCall();
 
-  const containerRef = useRef(null);
+  // State-backed ref so the effect re-runs as soon as the Dialog portal attaches the DOM node
+  const [containerEl, setContainerEl] = useState(null);
+  const callFrameRef = useRef(null);
   const [callError, setCallError] = useState('');
+  const [joining, setJoining] = useState(false);
 
   const open = Boolean(activeCall?.url && activeCall?.token);
 
   useEffect(() => {
-    if (!open || !containerRef.current) return;
+    if (!open || !containerEl) return;
 
+    let cancelled = false;
     setCallError('');
-    let destroyed = false;
+    setJoining(true);
 
-    const callFrame = DailyIframe.createFrame(containerRef.current, {
-      showLeaveButton: true,
-      iframeStyle: {
-        width: '100%',
-        height: '100%',
-        border: '0',
-        borderRadius: '8px'
+    // Ensure any stale iframe from a previous call or StrictMode pass is cleared
+    if (callFrameRef.current) {
+      try {
+        callFrameRef.current.destroy();
+      } catch {
+        // Ignore cleanup errors
       }
-    });
+      callFrameRef.current = null;
+    }
+    containerEl.innerHTML = '';
+
+    let callFrame;
+    try {
+      callFrame = DailyIframe.createFrame(containerEl, {
+        showLeaveButton: true,
+        showFullscreenButton: true,
+        iframeStyle: {
+          width: '100%',
+          height: '100%',
+          border: '0',
+          borderRadius: '8px'
+        }
+      });
+      callFrameRef.current = callFrame;
+    } catch (err) {
+      setJoining(false);
+      setCallError(err?.message || 'Unable to initialize the video frame.');
+      return;
+    }
+
+    const handleJoined = () => {
+      if (!cancelled) setJoining(false);
+    };
 
     const handleLeftMeeting = () => {
-      if (!destroyed) {
+      if (!cancelled) {
+        setJoining(false);
         endCall();
       }
     };
 
     const handleError = (ev) => {
-      if (!destroyed) {
-        setCallError(ev?.errorMsg || 'Unable to connect to the call room.');
+      if (!cancelled) {
+        setJoining(false);
+        setCallError(ev?.errorMsg || ev?.error?.msg || 'Unable to connect to the call room.');
       }
     };
 
+    callFrame.on('joined-meeting', handleJoined);
     callFrame.on('left-meeting', handleLeftMeeting);
     callFrame.on('error', handleError);
 
@@ -63,23 +95,39 @@ export default function CallRoomDialog() {
         token: activeCall.token,
         startVideoOff: Boolean(activeCall.audioOnly)
       })
+      .then(() => {
+        if (!cancelled) setJoining(false);
+      })
       .catch((err) => {
-        if (!destroyed) {
+        if (!cancelled) {
+          setJoining(false);
           setCallError(err?.message || 'Failed to join Daily call room.');
         }
       });
 
     return () => {
-      destroyed = true;
-      callFrame.off('left-meeting', handleLeftMeeting);
-      callFrame.off('error', handleError);
-      callFrame.destroy().catch(() => {});
+      cancelled = true;
+      if (callFrame) {
+        callFrame.off('joined-meeting', handleJoined);
+        callFrame.off('left-meeting', handleLeftMeeting);
+        callFrame.off('error', handleError);
+        callFrame.destroy().catch(() => {});
+      }
+      if (callFrameRef.current === callFrame) {
+        callFrameRef.current = null;
+      }
     };
-  }, [open, activeCall?.url, activeCall?.token, activeCall?.audioOnly, endCall]);
+  }, [open, containerEl, activeCall?.url, activeCall?.token, activeCall?.audioOnly, endCall]);
 
   const handleClose = () => {
     setCallError('');
+    setJoining(false);
     clearError?.();
+    if (callFrameRef.current) {
+      callFrameRef.current.leave().catch(() => {});
+      callFrameRef.current.destroy().catch(() => {});
+      callFrameRef.current = null;
+    }
     endCall();
   };
 
@@ -185,8 +233,8 @@ export default function CallRoomDialog() {
         )}
 
         <Box
-          ref={containerRef}
           sx={{
+            position: 'relative',
             width: '100%',
             height: { xs: 420, sm: 540, md: 620 },
             borderRadius: 2,
@@ -195,7 +243,34 @@ export default function CallRoomDialog() {
             borderColor: 'divider',
             bgcolor: 'background.default'
           }}
-        />
+        >
+          {joining && !callError && (
+            <Stack
+              alignItems="center"
+              justifyContent="center"
+              spacing={1.25}
+              sx={{
+                position: 'absolute',
+                inset: 0,
+                zIndex: 1,
+                bgcolor: 'background.default'
+              }}
+            >
+              <CircularProgress size={26} />
+              <Typography variant="caption" color="text.secondary">
+                Connecting to call room...
+              </Typography>
+            </Stack>
+          )}
+
+          <Box
+            ref={setContainerEl}
+            sx={{
+              width: '100%',
+              height: '100%'
+            }}
+          />
+        </Box>
       </DialogContent>
     </Dialog>
   );

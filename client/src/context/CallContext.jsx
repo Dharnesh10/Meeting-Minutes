@@ -10,7 +10,14 @@ export function CallProvider({ children }) {
   const [error, setError] = useState('');
 
   const startCall = useCallback(
-    async ({ roomId, roomType = 'meeting', title = 'Call', audioOnly = false, isOwner = false }) => {
+    async ({
+      roomId,
+      roomType = 'meeting',
+      title = 'Call',
+      audioOnly = false,
+      isOwner = false,
+      joiningOnly = false
+    }) => {
       setLoading(true);
       setError('');
       try {
@@ -21,7 +28,7 @@ export function CallProvider({ children }) {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`
           },
-          body: JSON.stringify({ roomId, roomType, audioOnly, isOwner })
+          body: JSON.stringify({ roomId, roomType, audioOnly, isOwner, joiningOnly })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -52,10 +59,30 @@ export function CallProvider({ children }) {
     []
   );
 
-  const endCall = useCallback(() => {
+  const endCall = useCallback(async ({ markEndedOnServer = false } = {}) => {
+    const current = activeCall;
     setActiveCall(null);
     setError('');
-  }, []);
+
+    if (markEndedOnServer && current?.roomName) {
+      try {
+        const token = localStorage.getItem('token');
+        await fetch(`${API_CONFIG.baseURL}/calls/end`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            roomId: current.roomType === 'chat' ? current.roomId : undefined,
+            roomName: current.roomName
+          })
+        });
+      } catch {
+        // Ignore cleanup errors on disconnect
+      }
+    }
+  }, [activeCall]);
 
   return (
     <CallContext.Provider

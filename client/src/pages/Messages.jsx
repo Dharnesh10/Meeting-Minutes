@@ -1114,7 +1114,7 @@ export default function Messages() {
     }
   };
 
-  // Daily.co call handlers
+  // LiveKit call handlers
   const handleStartConversationCall = async (callType) => {
     if (!selectedConversation || callLoading) return;
     const title = selectedConversation.isGroup
@@ -1127,7 +1127,8 @@ export default function Messages() {
         roomId: selectedConversation._id,
         roomType: 'chat',
         title,
-        audioOnly: callType === 'audio'
+        audioOnly: callType === 'audio',
+        joiningOnly: false
       });
       fetchMessages(selectedConversation._id, false);
       fetchConversations();
@@ -1136,18 +1137,21 @@ export default function Messages() {
     }
   };
 
-  const handleJoinExistingCall = async (callId, callType = 'video') => {
+  const handleJoinExistingCall = async (callId, callType = 'video', targetConv = selectedConversation) => {
     if (activeCall?.url && activeCall?.token) {
       return;
     }
-    if (!selectedConversation) return;
+    if (!targetConv) return;
     try {
       await startCall({
-        roomId: selectedConversation._id,
+        roomId: targetConv._id,
         roomType: 'chat',
-        title: selectedConversation.name || 'Call Room',
-        audioOnly: callType === 'audio'
+        title: targetConv.name || 'Call Room',
+        audioOnly: callType === 'audio',
+        joiningOnly: true
       });
+      fetchMessages(targetConv._id, false);
+      fetchConversations();
     } catch (err) {
       setPageError(err?.message || 'Failed to join call');
     }
@@ -1157,8 +1161,10 @@ export default function Messages() {
     if (!liveCall) return;
     const convId = liveCall.conversation || liveCall.roomId;
     const conv = conversations.find((c) => String(c._id) === String(convId));
-    if (conv) handleSelectConversation(conv);
-    handleJoinExistingCall(liveCall._id || liveCall.callId, liveCall.callType);
+    if (conv) {
+      handleSelectConversation(conv);
+      handleJoinExistingCall(liveCall._id || liveCall.callId, liveCall.callType, conv);
+    }
   };
 
   const handleCallUserFromSidebar = async (user, callType) => {
@@ -1173,7 +1179,8 @@ export default function Messages() {
         roomId: conv._id,
         roomType: 'chat',
         title: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Call',
-        audioOnly: callType === 'audio'
+        audioOnly: callType === 'audio',
+        joiningOnly: false
       });
       fetchConversations();
       fetchMessages(conv._id, false);
@@ -1189,7 +1196,8 @@ export default function Messages() {
         roomId: `instant-${currentUserId || 'room'}-${Date.now()}`,
         roomType: 'meeting',
         title: 'Instant Meeting',
-        audioOnly: false
+        audioOnly: false,
+        joiningOnly: false
       });
     } catch (err) {
       setPageError(err?.message || 'Failed to start instant meeting');
@@ -1263,19 +1271,29 @@ export default function Messages() {
     selectedConversation?.isGroup &&
     String(selectedConversation.admin?._id || selectedConversation.admin || '') === currentUserId;
 
+  const latestActiveCallMsg = [...messages]
+    .reverse()
+    .find(
+      (m) =>
+        m?.callInfo?.callId &&
+        (m.callInfo.status === 'ringing' || m.callInfo.status === 'active')
+    );
+
   const conversationLiveCall =
-    selectedConversation &&
-    activeCall?.roomType === 'chat' &&
-    String(activeCall.roomId) === String(selectedConversation._id)
+    selectedConversation && latestActiveCallMsg
       ? {
-          _id: activeCall.roomName || activeCall.roomId,
+          _id: latestActiveCallMsg.callInfo.callId,
           conversation: selectedConversation._id,
-          callType: activeCall.audioOnly ? 'audio' : 'video',
-          joinedCount: 1
+          callType: latestActiveCallMsg.callInfo.callType || 'video',
+          joinedCount: latestActiveCallMsg.callInfo.joinedCount || 1
         }
       : null;
 
-  const isInConversationLiveCall = Boolean(conversationLiveCall);
+  const isInConversationLiveCall = Boolean(
+    conversationLiveCall &&
+      activeCall?.roomType === 'chat' &&
+      String(activeCall.roomId) === String(selectedConversation?._id)
+  );
 
   const reactionTargetMsg = reactionPicker.messageId
     ? messages.find((m) => m._id === reactionPicker.messageId)
@@ -1485,6 +1503,9 @@ export default function Messages() {
                   />
                   <Typography variant="caption" fontWeight={600} noWrap>
                     Ongoing {conversationLiveCall.callType === 'audio' ? 'audio' : 'video'} call
+                    {conversationLiveCall.joinedCount > 0
+                      ? ` • ${conversationLiveCall.joinedCount} joined`
+                      : ''}
                   </Typography>
                 </Stack>
                 <Stack direction="row" spacing={0.75}>
@@ -1511,7 +1532,10 @@ export default function Messages() {
                     size="small"
                     variant="outlined"
                     color="error"
-                    onClick={() => endCall()}
+                    onClick={async () => {
+                      await endCall({ markEndedOnServer: true });
+                      fetchMessages(selectedConversation._id, false);
+                    }}
                     sx={{
                       px: 1.25,
                       py: 0.35,

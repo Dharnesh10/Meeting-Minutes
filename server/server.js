@@ -1,7 +1,13 @@
+// server/server.js
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 require('dotenv').config();
+
+const authMiddleware = require('./middleware/auth');
+const { User } = require('./models/user');
+const userActivityModel = require('./models/userActivity');
+const UserActivity = userActivityModel.UserActivity || userActivityModel;
 
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -12,11 +18,12 @@ const meetingMinutesRoutes = require('./routes/meetingMinutes');
 const userActivityRoutes = require('./routes/userActivity');
 const notificationRoutes = require('./routes/notifications');
 const taskRoutes = require('./routes/tasks');
-//from 2027
+// from 2027
 const messageRoutes = require('./routes/messages');
 const callRoutes = require('./routes/calls');
+const adminRoutes = require('./routes/admin');
 
-// ✅ UPDATED: Import unified auto-complete service
+// Unified auto-complete service
 const { startAutoCompleteMeetingService } = require('./services/autoCompleteMeeting');
 
 const app = express();
@@ -24,11 +31,6 @@ const app = express();
 // Middleware
 app.use(cors());
 app.use(express.json());
-
-// Database connection
-mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/meeting-system')
-  .then(() => console.log('✅ MongoDB connected successfully'))
-  .catch(err => console.error('❌ MongoDB connection error:', err));
 
 // Routes
 app.use('/api/auth', authRoutes);
@@ -40,44 +42,59 @@ app.use('/api/minutes', meetingMinutesRoutes);
 app.use('/api/attendance', userActivityRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/tasks', taskRoutes);
-///from 2027
+// from 2027
 app.use('/api/messages', messageRoutes);
 app.use('/api/calls', callRoutes);
+app.use('/api/admin', adminRoutes);
 
-// Get current user info
-app.get('/api/me', require('./middleware/auth'), async (req, res) => {
+// Get current user info (live privileges + passwordHash excluded)
+app.get('/api/me', authMiddleware, async (req, res) => {
   try {
-    const { User } = require('./models/user');
-    const user = await User.findById(req.user.id).select('-password').populate('department', 'name code');
-    if (!user) return res.status(404).send({ message: 'User not found' });
-    res.status(200).send(user);
+    const userId = req.user.id || req.user._id;
+    const user = await User.findById(userId)
+      .select('-passwordHash')
+      .populate('department', 'name code hod actingHod actingHodUntil')
+      .populate('position', 'name code permissions hierarchyLevel')
+      .populate('actingHodDepartment', 'name code');
+
+    if (!user) {
+      return res.status(404).send({ message: 'User not found' });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).send({
+        message: 'Your account has been deactivated. Contact an administrator.'
+      });
+    }
+
+    const actingActive =
+      typeof user.hasActiveActingHod === 'function'
+        ? user.hasActiveActingHod()
+        : Boolean(
+            user.isActingHod &&
+              (!user.actingHodUntil || new Date(user.actingHodUntil) > new Date())
+          );
+
+    const payload = user.toObject();
+    payload.isAdmin = Boolean(
+      user.isAdmin ||
+        user.position?.permissions?.isAdmin ||
+        String(user.role || '').toLowerCase() === 'admin'
+    );
+    payload.isActingHod = actingActive;
+    payload.canApproveMeetings = Boolean(
+      user.canApproveMeetings ||
+        user.position?.permissions?.canApproveMeetings ||
+        user.position?.permissions?.isHodLevel ||
+        actingActive
+    );
+
+    return res.status(200).send(payload);
   } catch (err) {
-    res.status(500).send({ message: 'Server error' });
+    console.error('[/api/me] error:', err);
+    return res.status(500).send({ message: 'Server error' });
   }
 });
-
-// ✅ START UNIFIED AUTO-COMPLETE SERVICE
-// This handles:
-// - Auto-complete meetings at END time (not start time)
-// - Auto-cancel unstarted meetings
-// - Auto-reject overtime pending approvals
-// - Send 5-minute end warnings
-// - Send 3-hour meeting reminders
-startAutoCompleteMeetingService();
-
-// ===== ATTENDANCE HEARTBEAT CLEANUP =====
-setInterval(async () => {
-  try {
-    const { UserActivity } = require('./models/userActivity');
-    const staleThreshold = new Date(Date.now() - 30000);
-    await UserActivity.updateMany(
-      { isCurrentlyActive: true, lastHeartbeat: { $lt: staleThreshold } },
-      { $set: { isCurrentlyActive: false } }
-    );
-  } catch (err) {
-    console.error('Stale cleanup error:', err);
-  }
-}, 30000);
 
 // Health check
 app.get('/health', (req, res) => res.status(200).send({ status: 'OK' }));
@@ -89,10 +106,39 @@ app.use((err, req, res, next) => {
   res.status(500).send({ message: 'Something went wrong!' });
 });
 
+// Database connection & background services
+const MONGO_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/meeting-system';
 const PORT = process.env.PORT || 5000;
+
+mongoose
+  .connect(MONGO_URI)
+  .then(() => {
+    console.log('✅ MongoDB connected successfully');
+
+    // Start unified auto-complete service after DB is ready
+    startAutoCompleteMeetingService();
+
+    // Attendance heartbeat cleanup (every 30s)
+    setInterval(async () => {
+      if (mongoose.connection.readyState !== 1) return;
+      try {
+        const staleThreshold = new Date(Date.now() - 30000);
+        await UserActivity.updateMany(
+          { isCurrentlyActive: true, lastHeartbeat: { $lt: staleThreshold } },
+          { $set: { isCurrentlyActive: false } }
+        );
+      } catch (err) {
+        console.error('Stale cleanup error:', err);
+      }
+    }, 30000);
+  })
+  .catch((err) => {
+    console.error('❌ MongoDB connection error:', err);
+  });
+
 app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
-  console.log(`⏱️  Auto-cleanup running every 60 seconds`);
+  console.log('⏱️  Auto-cleanup running every 60 seconds');
 });
 
 module.exports = app;

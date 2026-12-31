@@ -101,8 +101,8 @@ export default function Login() {
     useThemeToggle();
 
   const [data, setData] = useState({
-    email: 'it001@college.edu',
-    password: 'Password@123'
+    email: '',
+    password: ''
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);

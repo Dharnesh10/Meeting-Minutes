@@ -1,5 +1,5 @@
 // client/src/components/CallRoomDialog.jsx
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { LiveKitRoom, VideoConference } from '@livekit/components-react';
 import '@livekit/components-styles';
 import {
@@ -11,10 +11,18 @@ import {
   Typography,
   Chip,
   Alert,
-  Box
+  Box,
+  Tooltip
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
-import { Close, VideocamOutlined, MicNoneOutlined } from '@mui/icons-material';
+import {
+  Close,
+  VideocamOutlined,
+  MicNoneOutlined,
+  FiberManualRecord,
+  RecordVoiceOverOutlined
+} from '@mui/icons-material';
+import API_CONFIG from '../config/api';
 import { useCall } from '../context/CallContext';
 
 export default function CallRoomDialog() {
@@ -22,11 +30,111 @@ export default function CallRoomDialog() {
   const isDark = theme.palette.mode === 'dark';
   const { activeCall, leaveCall, error, clearError } = useCall();
   const [callError, setCallError] = useState('');
+  const [sttActive, setSttActive] = useState(false);
+  const [sttEnabled, setSttEnabled] = useState(true);
+  const [lastTranscriptLine, setLastTranscriptLine] = useState('');
+  const recognitionRef = useRef(null);
 
   const open = Boolean(activeCall?.url && activeCall?.token);
+  const isMeetingCall = Boolean(open && activeCall?.roomType === 'meeting' && activeCall?.roomId);
+
+  // Live Speech-to-Text capture for scheduled online meetings
+  useEffect(() => {
+    if (!isMeetingCall || !sttEnabled) {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+        recognitionRef.current = null;
+      }
+      setSttActive(false);
+      return;
+    }
+
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setSttActive(false);
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.lang = 'en-IN';
+    recognitionRef.current = recognition;
+
+    const sendTranscriptPoint = async (spokenText) => {
+      const cleaned = String(spokenText || '').trim();
+      if (!cleaned) return;
+      setLastTranscriptLine(cleaned);
+
+      try {
+        const token = localStorage.getItem('token');
+        await fetch(`${API_CONFIG.baseURL}/minutes/${activeCall.roomId}/transcript`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            text: cleaned,
+            speakerName: activeCall.userName || 'Participant',
+            speakerIdentity: activeCall.userId || '',
+            isFinal: true
+          })
+        });
+      } catch {
+        // Ignore transient network errors during live transcription
+      }
+    };
+
+    recognition.onstart = () => setSttActive(true);
+    recognition.onresult = (event) => {
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (result.isFinal && result[0]?.transcript) {
+          sendTranscriptPoint(result[0].transcript);
+        }
+      }
+    };
+    recognition.onerror = () => {
+      setSttActive(false);
+    };
+    recognition.onend = () => {
+      setSttActive(false);
+      if (recognitionRef.current === recognition && open && sttEnabled) {
+        try {
+          recognition.start();
+        } catch {
+          // ignore restart collision
+        }
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      // ignore if already started
+    }
+
+    return () => {
+      recognitionRef.current = null;
+      try {
+        recognition.stop();
+      } catch {
+        // ignore
+      }
+      setSttActive(false);
+    };
+  }, [isMeetingCall, sttEnabled, open, activeCall?.roomId, activeCall?.userId, activeCall?.userName]);
 
   const handleClose = async () => {
     setCallError('');
+    setLastTranscriptLine('');
     clearError?.();
     await leaveCall();
   };
@@ -86,13 +194,33 @@ export default function CallRoomDialog() {
             <Typography sx={{ fontSize: '0.95rem', fontWeight: 700, lineHeight: 1.2 }} noWrap>
               {activeCall?.title || 'Call Room'}
             </Typography>
-            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.25 }}>
+            <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 0.25 }} flexWrap="wrap">
               <Chip
                 size="small"
                 variant="outlined"
                 label={activeCall?.audioOnly ? 'Audio Call' : 'Video & Screen Share'}
                 sx={{ height: 19, fontSize: '0.64rem', fontWeight: 600 }}
               />
+              {isMeetingCall && (
+                <Tooltip title="Toggle live speech-to-text capture for this meeting">
+                  <Chip
+                    size="small"
+                    clickable
+                    onClick={() => setSttEnabled((prev) => !prev)}
+                    icon={
+                      sttActive ? (
+                        <FiberManualRecord sx={{ fontSize: '8px !important', color: 'error.main' }} />
+                      ) : (
+                        <RecordVoiceOverOutlined sx={{ fontSize: '12px !important' }} />
+                      )
+                    }
+                    label={sttEnabled ? (sttActive ? 'STT Recording' : 'STT Ready') : 'STT Paused'}
+                    color={sttEnabled ? (sttActive ? 'error' : 'primary') : 'default'}
+                    variant="outlined"
+                    sx={{ height: 19, fontSize: '0.64rem', fontWeight: 600 }}
+                  />
+                </Tooltip>
+              )}
               {activeCall?.roomName && (
                 <Typography variant="caption" color="text.secondary" noWrap>
                   {activeCall.roomName}
@@ -132,11 +260,29 @@ export default function CallRoomDialog() {
           </Alert>
         )}
 
+        {isMeetingCall && lastTranscriptLine && (
+          <Box
+            sx={{
+              mb: 1.25,
+              px: 1.5,
+              py: 0.75,
+              borderRadius: 1.5,
+              border: '1px solid',
+              borderColor: 'divider',
+              bgcolor: alpha(theme.palette.primary.main, isDark ? 0.08 : 0.03)
+            }}
+          >
+            <Typography variant="caption" color="text.secondary" noWrap display="block">
+              <strong>Live Caption Saved:</strong> {lastTranscriptLine}
+            </Typography>
+          </Box>
+        )}
+
         <Box
           data-lk-theme="default"
           sx={{
             width: '100%',
-            height: { xs: 460, sm: 580, md: 660 },
+            height: { xs: 440, sm: 540, md: 620 },
             borderRadius: 2,
             overflow: 'hidden',
             border: '1px solid',

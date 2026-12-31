@@ -12,6 +12,31 @@ const meetingMinuteSchema = new mongoose.Schema(
       required: true,
       trim: true
     },
+    source: {
+      type: String,
+      enum: ['scribe', 'livekit_stt'],
+      default: 'scribe',
+      index: true
+    },
+    speakerName: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    speakerIdentity: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    segmentId: {
+      type: String,
+      trim: true,
+      default: ''
+    },
+    isFinal: {
+      type: Boolean,
+      default: true
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -20,12 +45,10 @@ const meetingMinuteSchema = new mongoose.Schema(
     isScribe: {
       type: Boolean,
       default: false
-      // true if created by approved scribe, false if by host
     },
     order: {
       type: Number,
       default: 0
-      // For maintaining order of minutes
     },
     isDeleted: {
       type: Boolean,
@@ -42,8 +65,7 @@ const meetingMinuteSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Index for efficient queries
-meetingMinuteSchema.index({ meeting: 1, createdAt: 1 });
+meetingMinuteSchema.index({ meeting: 1, source: 1, createdAt: 1 });
 meetingMinuteSchema.index({ meeting: 1, isDeleted: 1 });
 
 const MeetingMinute = mongoose.model('MeetingMinute', meetingMinuteSchema);

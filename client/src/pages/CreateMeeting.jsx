@@ -44,7 +44,9 @@ import {
   ArrowBack,
   Check,
   EventNote,
-  PersonAdd
+  PersonAdd,
+  VideocamOutlined,
+  MeetingRoomOutlined
 } from '@mui/icons-material';
 import API_CONFIG from '../config/api';
 
@@ -74,12 +76,6 @@ const COMPACT_INPUT_SX = {
   '& .MuiOutlinedInput-input': {
     py: 1,
     fontSize: '0.85rem'
-  },
-  '& .MuiOutlinedInput-input::placeholder': {
-    fontSize: '0.81rem'
-  },
-  '& .MuiOutlinedInput-input::-webkit-input-placeholder': {
-    fontSize: '0.81rem'
   }
 };
 
@@ -194,6 +190,7 @@ function SectionCard({ icon, title, subtitle, action, children }) {
 
 export default function CreateMeeting() {
   const theme = useTheme();
+  const isDark = theme.palette.mode === 'dark';
   const { id } = useParams();
   const navigate = useNavigate();
   const isEditMode = !!id;
@@ -207,6 +204,7 @@ export default function CreateMeeting() {
     meeting_date: '',
     meeting_time: '',
     meeting_duration: 60,
+    meetingMode: 'online',
     venue: '',
     meetingType: 'internal',
     priority: 'medium',
@@ -228,6 +226,7 @@ export default function CreateMeeting() {
   const [checkingVenue, setCheckingVenue] = useState(false);
 
   const token = localStorage.getItem('token');
+  const isOffline = formData.meetingMode === 'offline';
 
   useEffect(() => {
     if (isFollowupMode) {
@@ -240,12 +239,12 @@ export default function CreateMeeting() {
   }, [id, followupMeetingId]);
 
   useEffect(() => {
-    if (formData.meeting_date && formData.meeting_time && formData.venue) {
+    if (isOffline && formData.meeting_date && formData.meeting_time && formData.venue) {
       checkVenueAvailability();
     } else {
       setVenueAvailability(null);
     }
-  }, [formData.meeting_date, formData.meeting_time, formData.meeting_duration, formData.venue]);
+  }, [isOffline, formData.meeting_date, formData.meeting_time, formData.meeting_duration, formData.venue]);
 
   useEffect(() => {
     if (userSearch.trim().length < 2) {
@@ -260,9 +259,7 @@ export default function CreateMeeting() {
       try {
         const res = await fetch(
           `${API_CONFIG.baseURL}/meetings/search/users?query=${encodeURIComponent(userSearch.trim())}`,
-          {
-            headers: { Authorization: `Bearer ${token}` }
-          }
+          { headers: { Authorization: `Bearer ${token}` } }
         );
         const data = await res.json();
         if (!cancelled) {
@@ -288,7 +285,6 @@ export default function CreateMeeting() {
       const res = await fetch(`${API_CONFIG.baseURL}/meetings/${id}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-
       if (!res.ok) throw new Error('Failed to load meeting data');
 
       const meeting = await res.json();
@@ -312,6 +308,7 @@ export default function CreateMeeting() {
         meeting_date: formattedDate,
         meeting_time: formattedTime,
         meeting_duration: meeting.meeting_duration || 60,
+        meetingMode: meeting.meetingMode || (meeting.venue ? 'offline' : 'online'),
         venue: meeting.venue?._id || '',
         meetingType: meeting.meetingType || 'internal',
         priority: meeting.priority || 'medium',
@@ -319,7 +316,6 @@ export default function CreateMeeting() {
         selectedDepartments: meeting.departments?.map((d) => d._id) || [],
         agenda: meeting.agenda || []
       });
-
       setLoading(false);
     } catch (err) {
       console.error('Load meeting error:', err);
@@ -334,15 +330,12 @@ export default function CreateMeeting() {
       const res = await fetch(`${API_CONFIG.baseURL}/meetings/${followupMeetingId}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-
       if (!res.ok) throw new Error('Failed to load parent meeting data');
 
       const parentMeeting = await res.json();
-
       const tomorrow = new Date();
       tomorrow.setDate(tomorrow.getDate() + 1);
       const formattedDate = tomorrow.toISOString().split('T')[0];
-
       const meetingDateTime = new Date(parentMeeting.meeting_datetime);
       const formattedTime = meetingDateTime.toTimeString().slice(0, 5);
 
@@ -354,6 +347,7 @@ export default function CreateMeeting() {
         meeting_date: formattedDate,
         meeting_time: formattedTime,
         meeting_duration: parentMeeting.meeting_duration,
+        meetingMode: parentMeeting.meetingMode || 'online',
         venue: parentMeeting.venue?._id || '',
         meetingType: parentMeeting.meetingType || 'internal',
         priority: parentMeeting.priority || 'medium',
@@ -370,7 +364,6 @@ export default function CreateMeeting() {
         selectedDepartments: parentMeeting.departments?.map((d) => d._id) || [],
         agenda: []
       });
-
       setLoading(false);
     } catch (err) {
       console.error('Load parent meeting error:', err);
@@ -405,11 +398,9 @@ export default function CreateMeeting() {
 
   const checkVenueAvailability = async () => {
     if (!formData.venue || !formData.meeting_date || !formData.meeting_time) return;
-
     setCheckingVenue(true);
     try {
       const startTime = `${formData.meeting_date}T${formData.meeting_time}:00`;
-
       const res = await fetch(`${API_CONFIG.baseURL}/venues/check-availability`, {
         method: 'POST',
         headers: {
@@ -423,7 +414,6 @@ export default function CreateMeeting() {
           excludeMeetingId: isEditMode ? id : null
         })
       });
-
       const data = await res.json();
       setVenueAvailability(data);
     } catch (err) {
@@ -499,7 +489,13 @@ export default function CreateMeeting() {
       return;
     }
 
-    if (venueAvailability && !venueAvailability.available) {
+    if (isOffline && !formData.venue) {
+      setError('Please choose a venue for the offline meeting');
+      setSaving(false);
+      return;
+    }
+
+    if (isOffline && venueAvailability && !venueAvailability.available) {
       setError('Selected venue is not available for this time slot');
       setSaving(false);
       return;
@@ -512,27 +508,21 @@ export default function CreateMeeting() {
     }
 
     try {
-      // Preserve local timezone
       const localDateTime = new Date(`${formData.meeting_date}T${formData.meeting_time}:00`);
-
       const year = localDateTime.getFullYear();
       const month = String(localDateTime.getMonth() + 1).padStart(2, '0');
       const day = String(localDateTime.getDate()).padStart(2, '0');
       const hours = String(localDateTime.getHours()).padStart(2, '0');
       const minutes = String(localDateTime.getMinutes()).padStart(2, '0');
 
-      const meeting_date = `${year}-${month}-${day}`;
-      const meeting_time = `${hours}:${minutes}`;
-
-      console.log('📅 Creating meeting - Input:', formData.meeting_time, '→ Sending:', meeting_time);
-
       const payload = {
         meeting_name: formData.meeting_name,
         meeting_description: formData.meeting_description,
-        meeting_date,
-        meeting_time,
+        meeting_date: `${year}-${month}-${day}`,
+        meeting_time: `${hours}:${minutes}`,
         meeting_duration: formData.meeting_duration,
-        venue: formData.venue,
+        meetingMode: formData.meetingMode,
+        venue: isOffline ? formData.venue : null,
         meetingType: formData.meetingType,
         priority: formData.priority,
         attendees: formData.selectedUsers.map((u) => u._id || u.id).filter(Boolean),
@@ -546,10 +536,8 @@ export default function CreateMeeting() {
         ? `${API_CONFIG.baseURL}/meetings/${id}`
         : `${API_CONFIG.baseURL}/meetings`;
 
-      const method = isEditMode ? 'PUT' : 'POST';
-
       const res = await fetch(url, {
-        method,
+        method: isEditMode ? 'PUT' : 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
@@ -558,13 +546,11 @@ export default function CreateMeeting() {
       });
 
       const data = await res.json();
-
       if (res.status === 401) {
         localStorage.clear();
         window.location.href = '/login';
         return;
       }
-
       if (!res.ok) {
         throw new Error(data.message || 'Failed to save meeting');
       }
@@ -579,20 +565,16 @@ export default function CreateMeeting() {
             Authorization: `Bearer ${token}`
           }
         });
-
         setSuccess('Follow-up meeting created successfully');
+      } else if (data.requiresApproval) {
+        setSuccess(`Meeting created - ID: ${data.meeting.meetingid}. Sent for approval.`);
       } else {
-        if (data.requiresApproval) {
-          setSuccess(`Meeting created - ID: ${data.meeting.meetingid}. Sent for approval.`);
-        } else {
-          setSuccess(`Meeting created and approved - ID: ${data.meeting.meetingid}`);
-        }
+        setSuccess(`Meeting created and approved - ID: ${data.meeting.meetingid}`);
       }
 
       setTimeout(() => {
         if (isEditMode) {
           navigate(`/meeting-details?id=${id}`);
-          window.location.reload();
         } else {
           navigate('/');
         }
@@ -621,23 +603,13 @@ export default function CreateMeeting() {
 
   const departmentMap = useMemo(() => {
     const map = new Map();
-    for (const d of departments) {
-      map.set(d._id, d);
-    }
+    for (const d of departments) map.set(d._id, d);
     return map;
   }, [departments]);
 
   if (loading) {
     return (
-      <Box
-        sx={{
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          minHeight: 320,
-          gap: 1.5
-        }}
-      >
+      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 320, gap: 1.5 }}>
         <CircularProgress size={22} />
         <Typography sx={{ fontSize: '0.88rem', color: 'text.secondary' }}>
           Loading meeting data...
@@ -648,31 +620,17 @@ export default function CreateMeeting() {
 
   return (
     <Box sx={{ maxWidth: 920, mx: 'auto', pb: 4, minWidth: 0 }}>
-      {/* Page Header */}
-      <Stack
-        direction="row"
-        alignItems="center"
-        justifyContent="space-between"
-        spacing={1.5}
-        sx={{ mb: 2.5, flexWrap: 'wrap', gap: 1.25 }}
-      >
+      <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1.5} sx={{ mb: 2.5, flexWrap: 'wrap', gap: 1.25 }}>
         <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
           <Tooltip title="Back to meetings">
             <IconButton
               size="small"
               onClick={() => navigate(-1)}
-              sx={{
-                border: '1px solid',
-                borderColor: 'divider',
-                borderRadius: 1.5,
-                bgcolor: 'background.paper',
-                p: 0.75
-              }}
+              sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, bgcolor: 'background.paper', p: 0.75 }}
             >
               <ArrowBack sx={{ fontSize: 18 }} />
             </IconButton>
           </Tooltip>
-
           <Box
             sx={{
               width: 38,
@@ -686,78 +644,31 @@ export default function CreateMeeting() {
               flexShrink: 0
             }}
           >
-            {isEditMode ? (
-              <Edit sx={{ fontSize: 20 }} />
-            ) : isFollowupMode ? (
-              <CallSplit sx={{ fontSize: 20 }} />
-            ) : (
-              <AddCircleOutline sx={{ fontSize: 21 }} />
-            )}
+            {isEditMode ? <Edit sx={{ fontSize: 20 }} /> : isFollowupMode ? <CallSplit sx={{ fontSize: 20 }} /> : <AddCircleOutline sx={{ fontSize: 21 }} />}
           </Box>
-
           <Box sx={{ minWidth: 0 }}>
-            <Typography
-              sx={{ fontSize: '1.15rem', fontWeight: 700, lineHeight: 1.25 }}
-              noWrap
-            >
-              {isEditMode
-                ? 'Edit Meeting'
-                : isFollowupMode
-                  ? 'Create Follow-up Meeting'
-                  : 'Schedule New Meeting'}
+            <Typography sx={{ fontSize: '1.15rem', fontWeight: 700, lineHeight: 1.25 }} noWrap>
+              {isEditMode ? 'Edit Meeting' : isFollowupMode ? 'Create Follow-up Meeting' : 'Schedule New Meeting'}
             </Typography>
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{ fontSize: '0.78rem', display: 'block' }}
-            >
-              {isEditMode
-                ? 'Update the details, venue, or participants below.'
-                : isFollowupMode
-                  ? 'Pre-filled from the parent meeting. Adjust fields as needed.'
-                  : 'Complete the sections below to schedule your meeting and notify attendees.'}
+            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.78rem', display: 'block' }}>
+              Online LiveKit meetings are the default. Choose Offline to book a physical venue.
             </Typography>
           </Box>
         </Stack>
-
-        {(isEditMode || isFollowupMode) && (
-          <Chip
-            size="small"
-            color="primary"
-            variant="outlined"
-            label={isEditMode ? 'Edit Mode' : 'Follow-up'}
-            sx={{ height: 24, fontSize: '0.72rem', fontWeight: 600 }}
-          />
-        )}
       </Stack>
 
-      {/* Alerts */}
       {error && (
-        <Alert
-          severity="error"
-          sx={{ mb: 2, borderRadius: 2, fontSize: '0.82rem', py: 0.5 }}
-          onClose={() => setError('')}
-        >
+        <Alert severity="error" sx={{ mb: 2, borderRadius: 2, fontSize: '0.82rem', py: 0.5 }} onClose={() => setError('')}>
           {error}
         </Alert>
       )}
-
       {success && (
-        <Alert
-          severity="success"
-          sx={{ mb: 2, borderRadius: 2, fontSize: '0.82rem', py: 0.5 }}
-          onClose={() => setSuccess('')}
-        >
+        <Alert severity="success" sx={{ mb: 2, borderRadius: 2, fontSize: '0.82rem', py: 0.5 }} onClose={() => setSuccess('')}>
           {success}
         </Alert>
       )}
-
       {isFollowupMode && (
-        <Alert
-          severity="info"
-          icon={<Info sx={{ fontSize: 18 }} />}
-          sx={{ mb: 2, borderRadius: 2, fontSize: '0.82rem', py: 0.5 }}
-        >
+        <Alert severity="info" icon={<Info sx={{ fontSize: 18 }} />} sx={{ mb: 2, borderRadius: 2, fontSize: '0.82rem', py: 0.5 }}>
           Creating a follow-up meeting linked to the parent meeting.
         </Alert>
       )}
@@ -765,18 +676,11 @@ export default function CreateMeeting() {
       <form onSubmit={handleSubmit}>
         <Stack spacing={2.25}>
           {/* 1. Basics */}
-          <SectionCard
-            icon={<EventNote sx={{ fontSize: 18 }} />}
-            title="Basics"
-            subtitle="Title, purpose, category, and priority"
-          >
+          <SectionCard icon={<EventNote sx={{ fontSize: 18 }} />} title="Basics" subtitle="Title, purpose, category, and priority">
             <Stack spacing={2}>
               <Box>
                 <Typography component="label" htmlFor="meeting_name" sx={FIELD_LABEL_SX}>
-                  Meeting Name{' '}
-                  <Box component="span" sx={{ color: 'error.main' }}>
-                    *
-                  </Box>
+                  Meeting Name <Box component="span" sx={{ color: 'error.main' }}>*</Box>
                 </Typography>
                 <TextField
                   id="meeting_name"
@@ -790,7 +694,6 @@ export default function CreateMeeting() {
                   sx={COMPACT_INPUT_SX}
                 />
               </Box>
-
               <Box>
                 <Typography component="label" htmlFor="meeting_description" sx={FIELD_LABEL_SX}>
                   Description
@@ -805,91 +708,33 @@ export default function CreateMeeting() {
                   rows={3}
                   fullWidth
                   placeholder="Brief overview of the meeting purpose and expected outcomes"
-                  sx={{
-                    '& .MuiOutlinedInput-root': {
-                      borderRadius: 1.5,
-                      fontSize: '0.85rem',
-                      bgcolor: 'background.paper'
-                    },
-                    '& .MuiOutlinedInput-input::placeholder': {
-                      fontSize: '0.81rem'
-                    }
-                  }}
+                  sx={COMPACT_INPUT_SX}
                 />
               </Box>
-
-              <Box
-                sx={{
-                  display: 'grid',
-                  gridTemplateColumns: { xs: '1fr', md: '1fr 1.35fr' },
-                  gap: 2,
-                  alignItems: 'start'
-                }}
-              >
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1.35fr' }, gap: 2, alignItems: 'start' }}>
                 <Box>
-                  <Typography component="label" sx={FIELD_LABEL_SX}>
-                    Meeting Type{' '}
-                    <Box component="span" sx={{ color: 'error.main' }}>
-                      *
-                    </Box>
-                  </Typography>
+                  <Typography component="label" sx={FIELD_LABEL_SX}>Meeting Type</Typography>
                   <FormControl fullWidth required size="small">
-                    <Select
-                      name="meetingType"
-                      value={formData.meetingType}
-                      onChange={handleChange}
-                      displayEmpty
-                      sx={COMPACT_SELECT_SX}
-                    >
-                      <MenuItem value="internal" sx={{ fontSize: '0.85rem' }}>
-                        Internal
-                      </MenuItem>
-                      <MenuItem value="departmental" sx={{ fontSize: '0.85rem' }}>
-                        Departmental
-                      </MenuItem>
-                      <MenuItem value="inter-departmental" sx={{ fontSize: '0.85rem' }}>
-                        Inter-Departmental
-                      </MenuItem>
-                      <MenuItem value="external" sx={{ fontSize: '0.85rem' }}>
-                        External
-                      </MenuItem>
+                    <Select name="meetingType" value={formData.meetingType} onChange={handleChange} sx={COMPACT_SELECT_SX}>
+                      <MenuItem value="internal">Internal</MenuItem>
+                      <MenuItem value="departmental">Departmental</MenuItem>
+                      <MenuItem value="inter-departmental">Inter-Departmental</MenuItem>
+                      <MenuItem value="external">External</MenuItem>
                     </Select>
                   </FormControl>
                 </Box>
-
                 <Box>
-                  <Typography component="label" sx={FIELD_LABEL_SX}>
-                    Priority Level
-                  </Typography>
-                  <RadioGroup
-                    row
-                    name="priority"
-                    value={formData.priority}
-                    onChange={handleChange}
-                    sx={{ gap: 0.9, flexWrap: 'wrap' }}
-                  >
+                  <Typography component="label" sx={FIELD_LABEL_SX}>Priority Level</Typography>
+                  <RadioGroup row name="priority" value={formData.priority} onChange={handleChange} sx={{ gap: 0.9, flexWrap: 'wrap' }}>
                     {PRIORITY_OPTIONS.map((opt) => {
                       const selected = formData.priority === opt.value;
-                      const accent = opt.paletteKey
-                        ? theme.palette[opt.paletteKey].main
-                        : opt.dotColor;
-
+                      const accent = opt.paletteKey ? theme.palette[opt.paletteKey].main : opt.dotColor;
                       return (
                         <FormControlLabel
                           key={opt.value}
                           value={opt.value}
                           sx={{ m: 0 }}
-                          control={
-                            <Radio
-                              sx={{
-                                position: 'absolute',
-                                opacity: 0,
-                                width: 0,
-                                height: 0,
-                                pointerEvents: 'none'
-                              }}
-                            />
-                          }
+                          control={<Radio sx={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />}
                           label={
                             <Box
                               sx={{
@@ -904,24 +749,10 @@ export default function CreateMeeting() {
                                 alignItems: 'center',
                                 gap: 0.75,
                                 fontSize: '0.8rem',
-                                fontWeight: selected ? 600 : 500,
-                                lineHeight: 1.2,
-                                transition: 'all 0.15s ease',
-                                '&:hover': {
-                                  borderColor: accent,
-                                  bgcolor: alpha(accent, 0.06)
-                                }
+                                fontWeight: selected ? 600 : 500
                               }}
                             >
-                              <Box
-                                sx={{
-                                  width: 7,
-                                  height: 7,
-                                  borderRadius: '50%',
-                                  bgcolor: accent,
-                                  flexShrink: 0
-                                }}
-                              />
+                              <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: accent }} />
                               {opt.label}
                             </Box>
                           }
@@ -934,11 +765,11 @@ export default function CreateMeeting() {
             </Stack>
           </SectionCard>
 
-          {/* 2. Logistics & Timings */}
+          {/* 2. Meeting Mode, Timings & Offline Venue */}
           <SectionCard
             icon={<Schedule sx={{ fontSize: 18 }} />}
-            title="Logistics & Timings"
-            subtitle="Date, time window, duration, and venue availability"
+            title="Mode & Logistics"
+            subtitle="Online LiveKit call (default) or Offline in-person venue"
             action={
               endTimeLabel ? (
                 <Chip
@@ -952,19 +783,82 @@ export default function CreateMeeting() {
             }
           >
             <Stack spacing={2}>
-              <Box
-                sx={{
-                  display: 'grid',
-                  gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' },
-                  gap: 2
-                }}
-              >
+              {/* Mode selector */}
+              <Box>
+                <Typography component="label" sx={FIELD_LABEL_SX}>Meeting Mode</Typography>
+                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1.25 }}>
+                  {[
+                    {
+                      value: 'online',
+                      title: 'Online Meeting (Default)',
+                      desc: 'Rings all participants when started • LiveKit call + live speech-to-text + AI summary',
+                      icon: <VideocamOutlined sx={{ fontSize: 20 }} />
+                    },
+                    {
+                      value: 'offline',
+                      title: 'Offline Meeting (Venue)',
+                      desc: 'In-person meeting at a booked campus venue with scribe minutes',
+                      icon: <MeetingRoomOutlined sx={{ fontSize: 20 }} />
+                    }
+                  ].map((opt) => {
+                    const selected = formData.meetingMode === opt.value;
+                    return (
+                      <Paper
+                        key={opt.value}
+                        variant="outlined"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            meetingMode: opt.value,
+                            venue: opt.value === 'online' ? '' : prev.venue
+                          }))
+                        }
+                        sx={{
+                          p: 1.4,
+                          borderRadius: 1.75,
+                          cursor: 'pointer',
+                          borderColor: selected ? 'primary.main' : 'divider',
+                          bgcolor: selected ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06) : 'background.paper',
+                          display: 'flex',
+                          gap: 1.2,
+                          alignItems: 'flex-start'
+                        }}
+                      >
+                        <Box
+                          sx={{
+                            width: 34,
+                            height: 34,
+                            borderRadius: 1.5,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            bgcolor: alpha(theme.palette.primary.main, selected ? 0.2 : 0.09),
+                            color: selected ? 'primary.main' : 'text.secondary',
+                            flexShrink: 0
+                          }}
+                        >
+                          {opt.icon}
+                        </Box>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: selected ? 'primary.main' : 'text.primary' }}>
+                            {opt.title}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.72rem', display: 'block', mt: 0.2 }}>
+                            {opt.desc}
+                          </Typography>
+                        </Box>
+                      </Paper>
+                    );
+                  })}
+                </Box>
+              </Box>
+
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr 1fr' }, gap: 2 }}>
                 <Box>
                   <Typography component="label" htmlFor="meeting_date" sx={FIELD_LABEL_SX}>
-                    Date{' '}
-                    <Box component="span" sx={{ color: 'error.main' }}>
-                      *
-                    </Box>
+                    Date <Box component="span" sx={{ color: 'error.main' }}>*</Box>
                   </Typography>
                   <TextField
                     id="meeting_date"
@@ -990,10 +884,7 @@ export default function CreateMeeting() {
 
                 <Box>
                   <Typography component="label" htmlFor="meeting_time" sx={FIELD_LABEL_SX}>
-                    Start Time{' '}
-                    <Box component="span" sx={{ color: 'error.main' }}>
-                      *
-                    </Box>
+                    Start Time <Box component="span" sx={{ color: 'error.main' }}>*</Box>
                   </Typography>
                   <TextField
                     id="meeting_time"
@@ -1018,10 +909,7 @@ export default function CreateMeeting() {
 
                 <Box>
                   <Typography component="label" htmlFor="meeting_duration" sx={FIELD_LABEL_SX}>
-                    Duration (minutes){' '}
-                    <Box component="span" sx={{ color: 'error.main' }}>
-                      *
-                    </Box>
+                    Duration (minutes) <Box component="span" sx={{ color: 'error.main' }}>*</Box>
                   </Typography>
                   <TextField
                     id="meeting_duration"
@@ -1033,20 +921,12 @@ export default function CreateMeeting() {
                     required
                     fullWidth
                     placeholder="60"
-                    InputProps={{
-                      startAdornment: (
-                        <InputAdornment position="start">
-                          <Schedule sx={{ fontSize: 17, color: 'text.secondary' }} />
-                        </InputAdornment>
-                      )
-                    }}
                     inputProps={{ min: 15, step: 15 }}
                     sx={COMPACT_INPUT_SX}
                   />
                 </Box>
               </Box>
 
-              {/* Quick Duration Presets */}
               <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
                 <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.73rem', mr: 0.25 }}>
                   Quick duration:
@@ -1062,129 +942,70 @@ export default function CreateMeeting() {
                       onClick={() => setFormData((prev) => ({ ...prev, meeting_duration: mins }))}
                       color={isActive ? 'primary' : 'default'}
                       variant={isActive ? 'filled' : 'outlined'}
-                      sx={{
-                        height: 23,
-                        fontSize: '0.72rem',
-                        fontWeight: isActive ? 600 : 500
-                      }}
+                      sx={{ height: 23, fontSize: '0.72rem', fontWeight: isActive ? 600 : 500 }}
                     />
                   );
                 })}
               </Stack>
 
-              <Divider />
-
-              <Box>
-                <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.65 }}>
-                  <Typography component="label" sx={{ ...FIELD_LABEL_SX, mb: 0 }}>
-                    Venue{' '}
-                    <Box component="span" sx={{ color: 'error.main' }}>
-                      *
-                    </Box>
-                  </Typography>
-                  {checkingVenue && (
-                    <Stack direction="row" spacing={0.6} alignItems="center">
-                      <CircularProgress size={12} />
-                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.72rem' }}>
-                        Checking availability...
+              {isOffline ? (
+                <>
+                  <Divider />
+                  <Box>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.65 }}>
+                      <Typography component="label" sx={{ ...FIELD_LABEL_SX, mb: 0 }}>
+                        Offline Venue <Box component="span" sx={{ color: 'error.main' }}>*</Box>
                       </Typography>
+                      {checkingVenue && (
+                        <Stack direction="row" spacing={0.6} alignItems="center">
+                          <CircularProgress size={12} />
+                          <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.72rem' }}>
+                            Checking availability...
+                          </Typography>
+                        </Stack>
+                      )}
                     </Stack>
-                  )}
-                </Stack>
 
-                <FormControl fullWidth required size="small">
-                  <Select
-                    name="venue"
-                    value={formData.venue}
-                    onChange={handleChange}
-                    displayEmpty
-                    startAdornment={
-                      <InputAdornment position="start">
-                        <LocationOn sx={{ fontSize: 17, color: 'text.secondary' }} />
-                      </InputAdornment>
-                    }
-                    sx={COMPACT_SELECT_SX}
-                    renderValue={(selected) => {
-                      if (!selected) {
-                        return (
-                          <Box component="span" sx={{ color: 'text.disabled', fontSize: '0.83rem' }}>
-                            Choose a venue
-                          </Box>
-                        );
-                      }
-                      const match = venues.find((v) => v._id === selected);
-                      if (!match) return selected;
-                      return `${match.name} (${match.code}) • Capacity: ${match.capacity}`;
-                    }}
-                  >
-                    <MenuItem value="" disabled sx={{ fontSize: '0.85rem' }}>
-                      Choose a venue
-                    </MenuItem>
-                    {venues.map((v) => (
-                      <MenuItem
-                        key={v._id}
-                        value={v._id}
-                        sx={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 1.5,
-                          fontSize: '0.85rem'
-                        }}
+                    <FormControl fullWidth required size="small">
+                      <Select
+                        name="venue"
+                        value={formData.venue}
+                        onChange={handleChange}
+                        displayEmpty
+                        startAdornment={
+                          <InputAdornment position="start">
+                            <LocationOn sx={{ fontSize: 17, color: 'text.secondary' }} />
+                          </InputAdornment>
+                        }
+                        sx={COMPACT_SELECT_SX}
                       >
-                        <Box sx={{ minWidth: 0 }}>
-                          <Typography component="span" sx={{ fontSize: '0.84rem', fontWeight: 500 }}>
-                            {v.name}
-                          </Typography>{' '}
-                          <Typography component="span" color="text.secondary" sx={{ fontSize: '0.76rem' }}>
-                            ({v.code})
-                          </Typography>
-                        </Box>
-                        <Chip
-                          label={`Cap ${v.capacity}`}
-                          size="small"
-                          variant="outlined"
-                          sx={{ height: 20, fontSize: '0.68rem', flexShrink: 0 }}
-                        />
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-
-                {venueAvailability && !checkingVenue && (
-                  <Alert
-                    severity={venueAvailability.available ? 'success' : 'error'}
-                    icon={
-                      venueAvailability.available ? (
-                        <CheckCircle sx={{ fontSize: 18 }} />
-                      ) : (
-                        <ErrorOutline sx={{ fontSize: 18 }} />
-                      )
-                    }
-                    sx={{
-                      mt: 1.25,
-                      borderRadius: 1.5,
-                      py: 0.4,
-                      fontSize: '0.8rem'
-                    }}
-                  >
-                    {venueAvailability.available ? (
-                      'Venue is available for the selected time slot.'
-                    ) : (
-                      <>
-                        <Typography sx={{ fontSize: '0.8rem', fontWeight: 600 }}>
-                          Venue is already booked during this time:
-                        </Typography>
-                        {venueAvailability.conflicts?.map((c, i) => (
-                          <Typography key={i} sx={{ fontSize: '0.76rem', mt: 0.25 }}>
-                            • {c.meeting_name} — hosted by {c.host}
-                          </Typography>
+                        <MenuItem value="" disabled>Choose a venue</MenuItem>
+                        {venues.map((v) => (
+                          <MenuItem key={v._id} value={v._id}>
+                            {v.name} ({v.code}) • Cap {v.capacity}
+                          </MenuItem>
                         ))}
-                      </>
+                      </Select>
+                    </FormControl>
+
+                    {venueAvailability && !checkingVenue && (
+                      <Alert
+                        severity={venueAvailability.available ? 'success' : 'error'}
+                        icon={venueAvailability.available ? <CheckCircle sx={{ fontSize: 18 }} /> : <ErrorOutline sx={{ fontSize: 18 }} />}
+                        sx={{ mt: 1.25, borderRadius: 1.5, py: 0.4, fontSize: '0.8rem' }}
+                      >
+                        {venueAvailability.available
+                          ? 'Venue is available for the selected time slot.'
+                          : 'Venue is already booked during this time slot.'}
+                      </Alert>
                     )}
-                  </Alert>
-                )}
-              </Box>
+                  </Box>
+                </>
+              ) : (
+                <Alert severity="info" sx={{ borderRadius: 1.5, py: 0.4, fontSize: '0.79rem' }}>
+                  No physical venue required. When you click <strong>Start Meeting</strong>, all participants will be ringed to join the LiveKit call, and spoken points will be transcribed for AI summarization.
+                </Alert>
+              )}
             </Stack>
           </SectionCard>
 
@@ -1198,11 +1019,7 @@ export default function CreateMeeting() {
                 size="small"
                 color={selectedParticipantsCount > 0 ? 'primary' : 'default'}
                 variant={selectedParticipantsCount > 0 ? 'filled' : 'outlined'}
-                label={
-                  selectedParticipantsCount > 0
-                    ? `${selectedParticipantsCount} selected`
-                    : 'Required'
-                }
+                label={selectedParticipantsCount > 0 ? `${selectedParticipantsCount} selected` : 'Required'}
                 sx={{ height: 23, fontSize: '0.71rem', fontWeight: 600 }}
               />
             }
@@ -1210,7 +1027,7 @@ export default function CreateMeeting() {
             <Stack spacing={2}>
               <Box>
                 <Typography component="label" htmlFor="user_search" sx={FIELD_LABEL_SX}>
-                  Search & Add Attendees
+                  Search &amp; Add Attendees
                 </Typography>
                 <TextField
                   id="user_search"
@@ -1227,7 +1044,7 @@ export default function CreateMeeting() {
                     ),
                     endAdornment: (
                       <InputAdornment position="end">
-                        {userSearching && <CircularProgress size={15} sx={{ mr: userSearch ? 0.5 : 0 }} />}
+                        {userSearching && <CircularProgress size={15} sx={{ mr: 0.5 }} />}
                         {userSearch && (
                           <IconButton size="small" onClick={() => setUserSearch('')} sx={{ p: 0.35 }}>
                             <Close sx={{ fontSize: 15 }} />
@@ -1240,16 +1057,7 @@ export default function CreateMeeting() {
                 />
 
                 {searchResults.length > 0 && (
-                  <Paper
-                    variant="outlined"
-                    sx={{
-                      mt: 1,
-                      borderRadius: 1.5,
-                      maxHeight: 210,
-                      overflowY: 'auto',
-                      bgcolor: 'background.paper'
-                    }}
-                  >
+                  <Paper variant="outlined" sx={{ mt: 1, borderRadius: 1.5, maxHeight: 210, overflowY: 'auto' }}>
                     {searchResults.map((user, idx) => {
                       const uid = user._id || user.id;
                       const alreadyAdded = formData.selectedUsers.some((u) => (u._id || u.id) === uid);
@@ -1265,54 +1073,27 @@ export default function CreateMeeting() {
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'space-between',
-                            gap: 1.25,
                             borderBottom: idx < searchResults.length - 1 ? '1px solid' : 'none',
-                            borderColor: 'divider',
-                            '&:hover': {
-                              bgcolor: alreadyAdded ? 'transparent' : 'action.hover'
-                            }
+                            borderColor: 'divider'
                           }}
                         >
                           <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-                            <Avatar
-                              sx={{
-                                width: 30,
-                                height: 30,
-                                fontSize: '0.78rem',
-                                bgcolor: 'primary.main',
-                                flexShrink: 0
-                              }}
-                            >
+                            <Avatar sx={{ width: 30, height: 30, fontSize: '0.78rem', bgcolor: 'primary.main' }}>
                               {user.firstName?.[0]?.toUpperCase() || 'U'}
                             </Avatar>
                             <Box sx={{ minWidth: 0 }}>
                               <Typography sx={{ fontSize: '0.83rem', fontWeight: 600 }} noWrap>
                                 {user.firstName} {user.lastName}
                               </Typography>
-                              <Typography
-                                variant="caption"
-                                color="text.secondary"
-                                noWrap
-                                display="block"
-                                sx={{ fontSize: '0.72rem' }}
-                              >
+                              <Typography variant="caption" color="text.secondary" noWrap display="block">
                                 {user.facultyId || user.email}
-                                {user.department?.name ? ` • ${user.department.name}` : ''}
                               </Typography>
                             </Box>
                           </Stack>
-
                           {alreadyAdded ? (
-                            <Chip
-                              icon={<Check sx={{ fontSize: '13px !important' }} />}
-                              label="Added"
-                              size="small"
-                              color="success"
-                              variant="outlined"
-                              sx={{ height: 22, fontSize: '0.68rem', flexShrink: 0 }}
-                            />
+                            <Chip icon={<Check sx={{ fontSize: '13px !important' }} />} label="Added" size="small" color="success" variant="outlined" />
                           ) : (
-                            <PersonAdd sx={{ fontSize: 17, color: 'primary.main', flexShrink: 0 }} />
+                            <PersonAdd sx={{ fontSize: 17, color: 'primary.main' }} />
                           )}
                         </Box>
                       );
@@ -1320,58 +1101,18 @@ export default function CreateMeeting() {
                   </Paper>
                 )}
 
-                {userSearch.trim().length >= 2 && !userSearching && searchResults.length === 0 && (
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ display: 'block', mt: 0.75, fontSize: '0.75rem' }}
-                  >
-                    No matching users found for "{userSearch.trim()}".
-                  </Typography>
-                )}
-
                 {formData.selectedUsers.length > 0 && (
-                  <Box sx={{ mt: 1.5 }}>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ display: 'block', mb: 0.75, fontSize: '0.73rem', fontWeight: 600 }}
-                    >
-                      Selected Attendees ({formData.selectedUsers.length})
-                    </Typography>
-                    <Stack direction="row" flexWrap="wrap" gap={0.75}>
-                      {formData.selectedUsers.map((user) => (
-                        <Chip
-                          key={user._id || user.id}
-                          size="small"
-                          avatar={
-                            <Avatar
-                              sx={{
-                                width: 22,
-                                height: 22,
-                                fontSize: '0.68rem',
-                                bgcolor: alpha(theme.palette.primary.main, 0.16),
-                                color: 'primary.main'
-                              }}
-                            >
-                              {user.firstName?.[0]?.toUpperCase() || 'U'}
-                            </Avatar>
-                          }
-                          label={`${user.firstName} ${user.lastName}${
-                            user.facultyId ? ` (${user.facultyId})` : ''
-                          }`}
-                          onDelete={() => removeUser(user._id || user.id)}
-                          variant="outlined"
-                          sx={{
-                            height: 28,
-                            fontSize: '0.76rem',
-                            bgcolor: 'background.paper',
-                            borderColor: 'divider'
-                          }}
-                        />
-                      ))}
-                    </Stack>
-                  </Box>
+                  <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mt: 1.25 }}>
+                    {formData.selectedUsers.map((user) => (
+                      <Chip
+                        key={user._id || user.id}
+                        size="small"
+                        label={`${user.firstName} ${user.lastName}${user.facultyId ? ` (${user.facultyId})` : ''}`}
+                        onDelete={() => removeUser(user._id || user.id)}
+                        variant="outlined"
+                      />
+                    ))}
+                  </Stack>
                 )}
               </Box>
 
@@ -1385,9 +1126,7 @@ export default function CreateMeeting() {
                   <Select
                     multiple
                     value={formData.selectedDepartments}
-                    onChange={(e) =>
-                      setFormData((prev) => ({ ...prev, selectedDepartments: e.target.value }))
-                    }
+                    onChange={(e) => setFormData((prev) => ({ ...prev, selectedDepartments: e.target.value }))}
                     displayEmpty
                     startAdornment={
                       <InputAdornment position="start">
@@ -1395,341 +1134,77 @@ export default function CreateMeeting() {
                       </InputAdornment>
                     }
                     sx={COMPACT_SELECT_SX}
-                    renderValue={(selected) => {
-                      if (selected.length === 0) {
-                        return (
-                          <Box component="span" sx={{ color: 'text.disabled', fontSize: '0.83rem' }}>
-                            Select one or more departments
-                          </Box>
-                        );
-                      }
-                      return (
-                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, py: 0.25 }}>
-                          {selected.map((deptId) => {
-                            const dept = departmentMap.get(deptId);
-                            return (
-                              <Chip
-                                key={deptId}
-                                size="small"
-                                label={dept ? `${dept.code || dept.name}` : 'Department'}
-                                sx={{ height: 21, fontSize: '0.7rem' }}
-                              />
-                            );
-                          })}
-                        </Box>
-                      );
-                    }}
+                    renderValue={(selected) =>
+                      selected.length === 0
+                        ? 'Select one or more departments'
+                        : selected.map((deptId) => departmentMap.get(deptId)?.code || 'Dept').join(', ')
+                    }
                   >
-                    {departments.map((dept) => {
-                      const isChecked = formData.selectedDepartments.includes(dept._id);
-                      return (
-                        <MenuItem
-                          key={dept._id}
-                          value={dept._id}
-                          sx={{
-                            fontSize: '0.84rem',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center'
-                          }}
-                        >
-                          <Box>
-                            {dept.name}{' '}
-                            <Typography component="span" color="text.secondary" sx={{ fontSize: '0.75rem' }}>
-                              ({dept.code})
-                            </Typography>
-                          </Box>
-                          {isChecked && <Check sx={{ fontSize: 16, color: 'primary.main' }} />}
-                        </MenuItem>
-                      );
-                    })}
+                    {departments.map((dept) => (
+                      <MenuItem key={dept._id} value={dept._id}>
+                        {dept.name} ({dept.code})
+                      </MenuItem>
+                    ))}
                   </Select>
                 </FormControl>
               </Box>
             </Stack>
           </SectionCard>
 
-          {/* 4. Agenda Points */}
+          {/* 4. Agenda */}
           <SectionCard
             icon={<FormatListBulleted sx={{ fontSize: 18 }} />}
             title="Agenda Points"
             subtitle="Optional talking points and estimated minutes"
             action={
-              <Stack direction="row" spacing={1} alignItems="center">
-                {formData.agenda.length > 0 && (
-                  <Chip
-                    size="small"
-                    color={agendaExceedsDuration ? 'warning' : 'default'}
-                    variant="outlined"
-                    label={`${totalAgendaMinutes} / ${formData.meeting_duration || 0} min`}
-                    sx={{ height: 23, fontSize: '0.71rem', fontWeight: 500 }}
-                  />
-                )}
-                <Button
-                  type="button"
-                  startIcon={<Add sx={{ fontSize: '15px !important' }} />}
-                  onClick={addAgendaItem}
-                  variant="outlined"
-                  size="small"
-                  sx={{
-                    px: 1.4,
-                    py: 0.45,
-                    minHeight: 30,
-                    minWidth: 'auto',
-                    fontSize: '0.78rem',
-                    lineHeight: 1.25,
-                    borderRadius: 1.5,
-                    textTransform: 'none',
-                    '& .MuiButton-startIcon': { mr: 0.4, ml: -0.25 }
-                  }}
-                >
-                  Add item
-                </Button>
-              </Stack>
+              <Button type="button" startIcon={<Add sx={{ fontSize: '15px !important' }} />} onClick={addAgendaItem} variant="outlined" size="small">
+                Add item
+              </Button>
             }
           >
             {formData.agenda.length === 0 ? (
-              <Box
-                sx={{
-                  py: 3,
-                  px: 2,
-                  borderRadius: 1.75,
-                  border: '1px dashed',
-                  borderColor: 'divider',
-                  textAlign: 'center',
-                  bgcolor: 'transparent'
-                }}
-              >
-                <Typography sx={{ fontSize: '0.82rem', color: 'text.secondary', mb: 1 }}>
-                  No agenda items added yet. Adding points helps keep the meeting on track.
-                </Typography>
-                <Button
-                  type="button"
-                  size="small"
-                  startIcon={<Add sx={{ fontSize: '15px !important' }} />}
-                  onClick={addAgendaItem}
-                  sx={{
-                    px: 1.5,
-                    py: 0.45,
-                    minHeight: 30,
-                    fontSize: '0.78rem',
-                    textTransform: 'none'
-                  }}
-                >
-                  Add first agenda item
-                </Button>
-              </Box>
+              <Typography sx={{ fontSize: '0.82rem', color: 'text.secondary', textAlign: 'center', py: 2 }}>
+                No agenda items added yet.
+              </Typography>
             ) : (
               <Stack spacing={1.25}>
                 {formData.agenda.map((item, index) => (
-                  <Paper
-                    key={index}
-                    variant="outlined"
-                    sx={{
-                      p: 1.5,
-                      borderRadius: 1.75,
-                      bgcolor: 'transparent',
-                      borderColor: 'divider'
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        display: 'grid',
-                        gridTemplateColumns: {
-                          xs: 'auto 1fr auto',
-                          sm: '28px 1.1fr 1.35fr 84px 34px'
-                        },
-                        gap: 1.25,
-                        alignItems: 'center'
-                      }}
-                    >
-                      <Box
-                        sx={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 1,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          bgcolor: alpha(theme.palette.primary.main, 0.1),
-                          color: 'primary.main',
-                          fontSize: '0.72rem',
-                          fontWeight: 700
-                        }}
-                      >
-                        {String(index + 1).padStart(2, '0')}
-                      </Box>
-
-                      <TextField
-                        placeholder="Agenda title"
-                        value={item.title}
-                        onChange={(e) => updateAgendaItem(index, 'title', e.target.value)}
-                        fullWidth
-                        size="small"
-                        sx={COMPACT_INPUT_SX}
-                      />
-
-                      <Box sx={{ gridColumn: { xs: '1 / 3', sm: 'auto' } }}>
-                        <TextField
-                          placeholder="Brief description (optional)"
-                          value={item.description}
-                          onChange={(e) => updateAgendaItem(index, 'description', e.target.value)}
-                          fullWidth
-                          size="small"
-                          sx={COMPACT_INPUT_SX}
-                        />
-                      </Box>
-
-                      <TextField
-                        placeholder="Min"
-                        type="number"
-                        value={item.duration}
-                        onChange={(e) =>
-                          updateAgendaItem(
-                            index,
-                            'duration',
-                            e.target.value === '' ? '' : parseInt(e.target.value, 10)
-                          )
-                        }
-                        fullWidth
-                        size="small"
-                        inputProps={{ min: 5 }}
-                        InputProps={{
-                          endAdornment: (
-                            <InputAdornment position="end">
-                              <Typography sx={{ fontSize: '0.7rem', color: 'text.secondary' }}>
-                                m
-                              </Typography>
-                            </InputAdornment>
-                          )
-                        }}
-                        sx={{
-                          ...COMPACT_INPUT_SX,
-                          gridColumn: { xs: '3 / 4', sm: 'auto' }
-                        }}
-                      />
-
-                      <Tooltip title="Remove item">
-                        <IconButton
-                          color="error"
-                          onClick={() => removeAgendaItem(index)}
-                          size="small"
-                          sx={{
-                            justifySelf: 'center',
-                            p: 0.6,
-                            gridRow: { xs: 1, sm: 'auto' },
-                            gridColumn: { xs: 3, sm: 'auto' }
-                          }}
-                        >
-                          <DeleteOutline sx={{ fontSize: 18 }} />
-                        </IconButton>
-                      </Tooltip>
-                    </Box>
-                  </Paper>
+                  <Box key={index} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1.1fr 1.35fr 84px 34px' }, gap: 1.25, alignItems: 'center' }}>
+                    <TextField placeholder="Agenda title" value={item.title} onChange={(e) => updateAgendaItem(index, 'title', e.target.value)} fullWidth size="small" sx={COMPACT_INPUT_SX} />
+                    <TextField placeholder="Brief description (optional)" value={item.description} onChange={(e) => updateAgendaItem(index, 'description', e.target.value)} fullWidth size="small" sx={COMPACT_INPUT_SX} />
+                    <TextField placeholder="Min" type="number" value={item.duration} onChange={(e) => updateAgendaItem(index, 'duration', e.target.value === '' ? '' : parseInt(e.target.value, 10))} fullWidth size="small" inputProps={{ min: 5 }} sx={COMPACT_INPUT_SX} />
+                    <IconButton color="error" onClick={() => removeAgendaItem(index)} size="small">
+                      <DeleteOutline sx={{ fontSize: 18 }} />
+                    </IconButton>
+                  </Box>
                 ))}
-
                 {agendaExceedsDuration && (
-                  <Typography variant="caption" color="warning.main" sx={{ fontSize: '0.74rem' }}>
-                    Note: Agenda items total {totalAgendaMinutes} min, which exceeds the{' '}
-                    {formData.meeting_duration} min meeting duration.
+                  <Typography variant="caption" color="warning.main">
+                    Agenda total ({totalAgendaMinutes} min) exceeds meeting duration ({formData.meeting_duration} min).
                   </Typography>
                 )}
               </Stack>
             )}
           </SectionCard>
 
-          {/* Footer Action Bar */}
-          <Paper
-            variant="outlined"
-            sx={{
-              px: { xs: 2, sm: 2.5 },
-              py: 1.5,
-              borderRadius: 2.5,
-              bgcolor: 'background.paper',
-              borderColor: 'divider',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 1.5
-            }}
-          >
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              sx={{
-                fontSize: '0.76rem',
-                display: { xs: 'none', sm: 'block' }
-              }}
-            >
+          {/* Footer */}
+          <Paper variant="outlined" sx={{ px: 2.5, py: 1.5, borderRadius: 2.5, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+            <Typography variant="caption" color="text.secondary">
               {formData.meeting_date && formData.meeting_time
-                ? `${formatShortDate(formData.meeting_date)} • ${formData.meeting_time} (${
-                    formData.meeting_duration || 0
-                  } min)`
+                ? `${formatShortDate(formData.meeting_date)} • ${formData.meeting_time} (${formData.meeting_duration || 0} min) • ${isOffline ? 'Offline Venue' : 'Online LiveKit'}`
                 : 'Select date and time'}
-              {selectedParticipantsCount > 0
-                ? ` • ${selectedParticipantsCount} participant group(s)/user(s)`
-                : ''}
             </Typography>
-
-            <Stack
-              direction="row"
-              spacing={1.25}
-              justifyContent="flex-end"
-              sx={{ width: { xs: '100%', sm: 'auto' } }}
-            >
-              <Button
-                type="button"
-                variant="outlined"
-                onClick={() => navigate('/')}
-                disabled={saving}
-                size="small"
-                sx={{
-                  flex: { xs: 1, sm: 'initial' },
-                  px: 2.25,
-                  py: 0.7,
-                  minHeight: 36,
-                  minWidth: 96,
-                  fontSize: '0.84rem',
-                  fontWeight: 500,
-                  borderRadius: 1.5,
-                  textTransform: 'none'
-                }}
-              >
+            <Stack direction="row" spacing={1.25}>
+              <Button type="button" variant="outlined" onClick={() => navigate('/')} disabled={saving} size="small">
                 Cancel
               </Button>
-
               <Button
                 type="submit"
                 variant="contained"
                 size="small"
-                disabled={saving || (venueAvailability && !venueAvailability.available)}
-                sx={{
-                  flex: { xs: 1, sm: 'initial' },
-                  px: 2.5,
-                  py: 0.7,
-                  minHeight: 36,
-                  minWidth: 152,
-                  fontSize: '0.84rem',
-                  fontWeight: 600,
-                  borderRadius: 1.5,
-                  textTransform: 'none',
-                  boxShadow: 'none',
-                  '&:hover': {
-                    boxShadow: 'none'
-                  }
-                }}
+                disabled={saving || (isOffline && venueAvailability && !venueAvailability.available)}
               >
-                {saving ? (
-                  <>
-                    <CircularProgress size={16} sx={{ mr: 1 }} color="inherit" />
-                    {isEditMode ? 'Updating...' : 'Creating...'}
-                  </>
-                ) : isEditMode ? (
-                  'Update Meeting'
-                ) : (
-                  'Schedule Meeting'
-                )}
+                {saving ? 'Saving...' : isEditMode ? 'Update Meeting' : 'Schedule Meeting'}
               </Button>
             </Stack>
           </Paper>

@@ -1,5 +1,6 @@
 // client/src/components/IncomingCallBanner.jsx
 import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Dialog,
   DialogContent,
@@ -7,9 +8,10 @@ import {
   Typography,
   Avatar,
   Button,
+  Chip,
   Box
 } from '@mui/material';
-import { Call, CallEnd, Videocam } from '@mui/icons-material';
+import { Call, CallEnd, Videocam, GroupsOutlined } from '@mui/icons-material';
 import API_CONFIG from '../config/api';
 import { useCall } from '../context/CallContext';
 
@@ -40,6 +42,7 @@ function getDismissKey(call) {
 }
 
 export default function IncomingCallBanner() {
+  const navigate = useNavigate();
   const { activeCall, startCall } = useCall();
   const [incoming, setIncoming] = useState(null);
   const dismissedIdsRef = useRef(new Set());
@@ -104,13 +107,20 @@ export default function IncomingCallBanner() {
     if (key) dismissedIdsRef.current.add(key);
     setIncoming(null);
 
+    const isMeeting = call.roomType === 'meeting' || Boolean(call.meetingId);
+    const targetRoomId = isMeeting ? (call.meetingId || call.roomId) : call.roomId;
+
     await startCall({
-      roomId: call.roomId,
-      roomType: 'chat',
-      title: call.title || call.callerName,
+      roomId: targetRoomId,
+      roomType: isMeeting ? 'meeting' : 'chat',
+      title: call.title || call.callerName || (isMeeting ? 'Online Meeting' : 'Call'),
       audioOnly: call.callType === 'audio',
       joiningOnly: true
     });
+
+    if (isMeeting && targetRoomId) {
+      navigate(`/meeting-details?id=${targetRoomId}`);
+    }
   };
 
   const handleDecline = async () => {
@@ -138,6 +148,8 @@ export default function IncomingCallBanner() {
     }
   };
 
+  const isMeetingCall = incoming?.roomType === 'meeting' || Boolean(incoming?.meetingId);
+
   return (
     <Dialog open={Boolean(incoming)} maxWidth="xs" fullWidth>
       <DialogContent sx={{ textAlign: 'center', py: 3.5 }}>
@@ -147,19 +159,36 @@ export default function IncomingCallBanner() {
             height: 64,
             mx: 'auto',
             mb: 1.5,
-            bgcolor: 'success.main',
+            bgcolor: isMeetingCall ? 'primary.main' : 'success.main',
             fontSize: '1.5rem'
           }}
         >
-          {incoming?.callerName?.[0]?.toUpperCase() || 'C'}
+          {isMeetingCall ? (
+            <GroupsOutlined sx={{ fontSize: 32 }} />
+          ) : (
+            incoming?.callerName?.[0]?.toUpperCase() || 'C'
+          )}
         </Avatar>
 
+        {isMeetingCall && (
+          <Chip
+            size="small"
+            color="primary"
+            variant="outlined"
+            label="Online Meeting Started"
+            sx={{ mb: 1, height: 22, fontSize: '0.68rem', fontWeight: 600 }}
+          />
+        )}
+
         <Typography variant="h6" fontWeight={700}>
-          {incoming?.callerName || 'Incoming Call'}
+          {isMeetingCall ? incoming?.title || 'Online Meeting' : incoming?.callerName || 'Incoming Call'}
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-          Incoming {incoming?.callType === 'audio' ? 'audio' : 'video'} call
-          {incoming?.isGroup && incoming?.title ? ` in ${incoming.title}` : ''}...
+          {isMeetingCall
+            ? `${incoming?.callerName || 'Host'} started the meeting. Join now to participate.`
+            : `Incoming ${incoming?.callType === 'audio' ? 'audio' : 'video'} call${
+                incoming?.isGroup && incoming?.title ? ` in ${incoming.title}` : ''
+              }...`}
         </Typography>
 
         <Stack direction="row" spacing={2} justifyContent="center">
@@ -179,7 +208,7 @@ export default function IncomingCallBanner() {
             onClick={handleAccept}
             sx={{ borderRadius: 5, px: 3 }}
           >
-            Accept
+            {isMeetingCall ? 'Join Meet' : 'Accept'}
           </Button>
         </Stack>
         <Box sx={{ mt: 1.5 }}>

@@ -16,6 +16,15 @@ const attendeeSchema = new mongoose.Schema({
   }
 }, { _id: false });
 
+const summarySectionSchema = new mongoose.Schema({
+  overview: { type: String, default: '' },
+  keyPoints: [{ type: String }],
+  decisions: [{ type: String }],
+  actionItems: [{ type: String }],
+  generatedAt: { type: Date, default: null },
+  model: { type: String, default: '' }
+}, { _id: false });
+
 const scheduledMeetingSchema = new mongoose.Schema(
   {
     meeting_name: {
@@ -27,7 +36,15 @@ const scheduledMeetingSchema = new mongoose.Schema(
       type: String,
       trim: true
     },
-    
+
+    // Mainstream mode: 'online' (LiveKit call + ringing) or 'offline' (venue required)
+    meetingMode: {
+      type: String,
+      enum: ['online', 'offline'],
+      default: 'online',
+      index: true
+    },
+
     // Host information
     meeting_host_name: {
       type: String,
@@ -38,7 +55,7 @@ const scheduledMeetingSchema = new mongoose.Schema(
       ref: 'User',
       required: true
     },
-    
+
     // Date and time
     meeting_datetime: {
       type: Date,
@@ -51,30 +68,33 @@ const scheduledMeetingSchema = new mongoose.Schema(
     meeting_end_datetime: {
       type: Date
     },
-    
-    // Venue
+
+    // Venue (required only when meetingMode === 'offline')
     venue: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Venue',
-      required: true
+      required: function () {
+        return this.meetingMode === 'offline';
+      },
+      default: null
     },
-    
+
     // Attendees
     attendees: [attendeeSchema],
-    
+
     // Department-wide meetings
     departments: [{
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Department'
     }],
-    
+
     // Meeting ID
     meetingid: {
       type: Number,
       required: true,
       unique: true
     },
-    
+
     // Approval workflow
     status: {
       type: String,
@@ -104,7 +124,7 @@ const scheduledMeetingSchema = new mongoose.Schema(
     cancelledAt: {
       type: Date
     },
-    
+
     // Follow-up meetings
     isFollowup: {
       type: Boolean,
@@ -118,7 +138,7 @@ const scheduledMeetingSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'ScheduledMeeting'
     }],
-    
+
     // Meeting minutes scribe
     currentScribe: {
       type: mongoose.Schema.Types.ObjectId,
@@ -127,23 +147,52 @@ const scheduledMeetingSchema = new mongoose.Schema(
     scribeApprovedAt: {
       type: Date
     },
-    
-    // Meeting state - CRITICAL: These should default to FALSE
+
+    // Online LiveKit call session metadata
+    liveCall: {
+      provider: { type: String, default: 'livekit' },
+      roomName: { type: String, default: '' },
+      callSessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'CallSession', default: null },
+      startedAt: { type: Date, default: null },
+      endedAt: { type: Date, default: null },
+      ringedParticipantIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }]
+    },
+
+    // Dual AI summaries stored after meeting completion
+    aiSummaries: {
+      status: {
+        type: String,
+        enum: ['idle', 'processing', 'completed', 'failed'],
+        default: 'idle'
+      },
+      error: { type: String, default: '' },
+      scribeSummary: { type: summarySectionSchema, default: () => ({}) },
+      transcriptSummary: { type: summarySectionSchema, default: () => ({}) }
+    },
+
+    // Meeting state
     meetingStarted: {
       type: Boolean,
-      default: false  // IMPORTANT: Default is FALSE
+      default: false
     },
     meetingStartedAt: {
       type: Date
     },
     meetingEnded: {
       type: Boolean,
-      default: false  // IMPORTANT: Default is FALSE
+      default: false
     },
     meetingEndedAt: {
       type: Date
     },
-    
+    endWarningShown: {
+      type: Boolean,
+      default: false
+    },
+    endNotes: {
+      type: String
+    },
+
     // Completion details
     completionNotes: {
       type: String
@@ -156,13 +205,13 @@ const scheduledMeetingSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
-    
+
     // Meeting follow-up
     meeting_followup: {
       type: Boolean,
       default: false
     },
-    
+
     // Agenda
     agenda: [{
       title: String,
@@ -173,7 +222,7 @@ const scheduledMeetingSchema = new mongoose.Schema(
         default: false
       }
     }],
-    
+
     // Action items
     actionItems: [{
       description: String,
@@ -192,7 +241,7 @@ const scheduledMeetingSchema = new mongoose.Schema(
         default: Date.now
       }
     }],
-    
+
     // Decisions made
     decisions: [{
       description: String,
@@ -205,27 +254,27 @@ const scheduledMeetingSchema = new mongoose.Schema(
         ref: 'User'
       }
     }],
-    
+
     // Reminders
     reminderSent: {
       type: Boolean,
       default: false
     },
-    
+
     // Meeting type
     meetingType: {
       type: String,
       enum: ['internal', 'departmental', 'inter-departmental', 'external'],
       default: 'internal'
     },
-    
+
     // Priority
     priority: {
       type: String,
       enum: ['low', 'medium', 'high', 'urgent'],
       default: 'medium'
     },
-    
+
     // Recurring meeting
     isRecurring: {
       type: Boolean,
@@ -238,7 +287,7 @@ const scheduledMeetingSchema = new mongoose.Schema(
       },
       endDate: Date
     },
-    
+
     // Meeting rating
     rating: {
       type: Number,
@@ -252,7 +301,12 @@ const scheduledMeetingSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Index for efficient queries
+scheduledMeetingSchema.pre('validate', function () {
+  if (this.meetingMode === 'online') {
+    this.venue = null;
+  }
+});
+
 scheduledMeetingSchema.index({ meetingid: 1 }, { unique: true });
 scheduledMeetingSchema.index({ meeting_datetime: 1 });
 scheduledMeetingSchema.index({ status: 1 });

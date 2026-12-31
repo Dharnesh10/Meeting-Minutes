@@ -444,7 +444,7 @@ function MessageAttachmentView({
 
 export default function Messages() {
   const currentUserId = getCurrentUserId();
-  const { activeCall, endCall, loading: callLoading, startCall } = useCall();
+  const { activeCall, leaveCall, endCall, loading: callLoading, startCall } = useCall();
 
   const [conversations, setConversations] = useState([]);
   const [loadingConversations, setLoadingConversations] = useState(true);

@@ -11,6 +11,7 @@ const { Conversation } = require('../models/conversation');
 const { Message } = require('../models/message');
 const { MessageMeta } = require('../models/messageMeta');
 const { CallSession } = require('../models/callSession');
+const { ScheduledMeeting } = require('../models/scheduledMeeting');
 
 function buildBaseRoomPrefix(rawId) {
   const cleaned = String(rawId || 'room')
@@ -89,7 +90,56 @@ router.post('/token', auth, async (req, res) => {
     let roomName = buildBaseRoomPrefix(`${roomType}-${roomId}`);
     let callSessionId = null;
 
-    if (roomType === 'chat' && mongoose.isValidObjectId(roomId)) {
+    if (roomType === 'meeting' && mongoose.isValidObjectId(roomId)) {
+      const meeting = await ScheduledMeeting.findById(roomId);
+      if (meeting) {
+        let session = null;
+        if (meeting.liveCall?.callSessionId) {
+          session = await CallSession.findById(meeting.liveCall.callSessionId);
+        }
+
+        if (session && session.status !== 'ended') {
+          roomName = session.roomName;
+          upsertParticipant(session, userObjectId, 'joined');
+          session.status = 'active';
+          await session.save();
+          callSessionId = String(session._id);
+        } else {
+          roomName = buildUniqueRoomName(`meet-${roomId}`);
+          const targetIds = Array.from(
+            new Set([
+              ...(meeting.attendees || []).map((a) => String(a.user?._id || a.user)),
+              ...(meeting.currentScribe ? [String(meeting.currentScribe)] : [])
+            ])
+          ).filter((uid) => uid && uid !== userId && mongoose.isValidObjectId(uid));
+
+          session = await CallSession.create({
+            host: userObjectId,
+            roomName,
+            callType: audioOnly ? 'audio' : 'video',
+            isGroupCall: true,
+            title: meeting.meeting_name,
+            status: 'active',
+            startedAt: new Date(),
+            participants: [
+              { user: userObjectId, status: 'joined', joinedAt: new Date() },
+              ...targetIds.map((uid) => ({ user: uid, status: 'ringing' }))
+            ]
+          });
+
+          meeting.liveCall = {
+            provider: 'livekit',
+            roomName,
+            callSessionId: session._id,
+            startedAt: new Date(),
+            endedAt: null,
+            ringedParticipantIds: targetIds
+          };
+          await meeting.save();
+          callSessionId = String(session._id);
+        }
+      }
+    } else if (roomType === 'chat' && mongoose.isValidObjectId(roomId)) {
       const convObjectId = new mongoose.Types.ObjectId(roomId);
       const conv = await Conversation.findById(convObjectId).select('participants name isGroup');
       if (conv) {
@@ -98,16 +148,11 @@ router.post('/token', auth, async (req, res) => {
         let session = null;
 
         if (!joiningOnly) {
-          // End any leftover ringing/active sessions for this conversation
           await CallSession.updateMany(
-            {
-              conversation: conv._id,
-              status: { $in: ['ringing', 'active'] }
-            },
+            { conversation: conv._id, status: { $in: ['ringing', 'active'] } },
             { $set: { status: 'ended', endedAt: new Date() } }
           );
 
-          // Unique roomName per call avoids E11000 on roomName_1 index
           roomName = buildUniqueRoomName(`${roomType}-${roomId}`);
 
           session = await CallSession.create({
@@ -134,18 +179,8 @@ router.post('/token', auth, async (req, res) => {
           await MessageMeta.findOneAndUpdate(
             { message: msg._id },
             {
-              $setOnInsert: {
-                conversation: conv._id,
-                message: msg._id
-              },
-              $set: {
-                callInfo: {
-                  callId: session._id,
-                  roomName,
-                  callType,
-                  title
-                }
-              }
+              $setOnInsert: { conversation: conv._id, message: msg._id },
+              $set: { callInfo: { callId: session._id, roomName, callType, title } }
             },
             { upsert: true, new: true, runValidators: true }
           );
@@ -153,7 +188,6 @@ router.post('/token', auth, async (req, res) => {
           conv.lastMessage = msg._id;
           await conv.save();
         } else {
-          // Join the latest active/ringing call session's exact roomName
           session = await CallSession.findOne({
             conversation: conv._id,
             status: { $in: ['ringing', 'active'] }
@@ -206,27 +240,29 @@ router.post('/token', auth, async (req, res) => {
   }
 });
 
-// GET /api/calls/incoming
+// GET /api/calls/incoming -> checks both chat calls and online scheduled meeting rings
 router.get('/incoming', auth, async (req, res) => {
   try {
     const userId = String(req.user.id || req.user._id);
     if (!mongoose.isValidObjectId(userId)) return res.json({ call: null });
     const userObjectId = new mongoose.Types.ObjectId(userId);
+    const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
 
+    // 1. Check active online scheduled meetings ringing this user
     const convs = await Conversation.find({ participants: userObjectId })
       .select('_id name isGroup')
       .lean();
-    if (!convs.length) return res.json({ call: null });
-
     const convIds = convs.map((c) => c._id);
     const convMap = new Map(convs.map((c) => [String(c._id), c]));
-    const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000);
 
     const sessions = await CallSession.find({
-      conversation: { $in: convIds },
       host: { $ne: userObjectId },
       status: { $in: ['ringing', 'active'] },
-      createdAt: { $gte: fiveMinAgo }
+      createdAt: { $gte: fiveMinAgo },
+      $or: [
+        ...(convIds.length ? [{ conversation: { $in: convIds } }] : []),
+        { 'participants.user': userObjectId }
+      ]
     })
       .sort({ createdAt: -1 })
       .populate('host', 'firstName lastName email')
@@ -240,21 +276,45 @@ router.get('/incoming', auth, async (req, res) => {
 
     if (!session) return res.json({ call: null });
 
-    const conv = convMap.get(String(session.conversation));
     const callerName =
       `${session.host?.firstName || ''} ${session.host?.lastName || ''}`.trim() ||
       session.host?.email ||
       'Someone';
 
+    if (session.conversation) {
+      const conv = convMap.get(String(session.conversation));
+      return res.json({
+        call: {
+          callSessionId: String(session._id),
+          roomId: String(session.conversation),
+          roomType: 'chat',
+          roomName: session.roomName,
+          callType: session.callType || 'video',
+          title: conv?.isGroup ? conv.name : callerName,
+          callerName,
+          isGroup: Boolean(conv?.isGroup),
+          status: session.status
+        }
+      });
+    }
+
+    const meeting = await ScheduledMeeting.findOne({ 'liveCall.callSessionId': session._id })
+      .select('_id meeting_name')
+      .lean();
+
+    if (!meeting) return res.json({ call: null });
+
     return res.json({
       call: {
         callSessionId: String(session._id),
-        roomId: String(session.conversation),
+        roomId: String(meeting._id),
+        meetingId: String(meeting._id),
+        roomType: 'meeting',
         roomName: session.roomName,
         callType: session.callType || 'video',
-        title: conv?.isGroup ? conv.name : callerName,
+        title: meeting.meeting_name || session.title || 'Online Meeting',
         callerName,
-        isGroup: Boolean(conv?.isGroup),
+        isGroup: true,
         status: session.status
       }
     });
@@ -324,7 +384,7 @@ router.post('/leave', auth, async (req, res) => {
     upsertParticipant(session, userObjectId, 'left');
 
     const joinedCount = (session.participants || []).filter((p) => p.status === 'joined').length;
-    const isDirectChat = (session.participants || []).length <= 2;
+    const isDirectChat = Boolean(session.conversation) && (session.participants || []).length <= 2;
 
     if (joinedCount === 0 && (isDirectChat || session.status === 'ringing')) {
       session.status = 'ended';

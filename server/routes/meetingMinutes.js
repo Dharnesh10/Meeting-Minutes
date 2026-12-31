@@ -1,10 +1,64 @@
 const router = require('express').Router();
+const crypto = require('crypto');
+const mongoose = require('mongoose');
 const authMiddleware = require('../middleware/auth');
 const { MeetingMinute } = require('../models/meetingMinute');
 const { ScheduledMeeting } = require('../models/scheduledMeeting');
+const { CallSession } = require('../models/callSession');
 const { User } = require('../models/user');
+const { generateDualMeetingSummaries } = require('../services/aiMeetingSummarizer');
 
-// Get all minutes for a meeting + permissions
+function buildMeetingRoomName(meetingId) {
+  const hash = crypto.createHash('sha1').update(String(meetingId)).digest('hex').slice(0, 8);
+  const nonce = `${Date.now().toString(36)}-${crypto.randomBytes(2).toString('hex')}`;
+  return `mf-meet-${String(meetingId).slice(-10)}-${hash}-${nonce}`;
+}
+
+async function generateAndPersistSummaries(meetingId) {
+  const meeting = await ScheduledMeeting.findById(meetingId);
+  if (!meeting) return null;
+
+  meeting.aiSummaries = {
+    ...(meeting.aiSummaries || {}),
+    status: 'processing',
+    error: ''
+  };
+  await meeting.save();
+
+  const [scribeMinutes, transcriptEntries] = await Promise.all([
+    MeetingMinute.find({
+      meeting: meetingId,
+      isDeleted: false,
+      source: { $in: ['scribe', null] }
+    })
+      .sort({ order: 1, createdAt: 1 })
+      .lean(),
+    MeetingMinute.find({
+      meeting: meetingId,
+      isDeleted: false,
+      source: 'livekit_stt'
+    })
+      .sort({ createdAt: 1 })
+      .lean()
+  ]);
+
+  const { scribeSummary, transcriptSummary } = await generateDualMeetingSummaries({
+    meeting,
+    scribeMinutes,
+    transcriptEntries
+  });
+
+  meeting.aiSummaries = {
+    status: 'completed',
+    error: '',
+    scribeSummary,
+    transcriptSummary
+  };
+  await meeting.save();
+  return meeting.aiSummaries;
+}
+
+// Get all scribe minutes, livekit transcript points, AI summaries, and permissions
 router.get('/:meetingId', authMiddleware, async (req, res) => {
   try {
     const meeting = await ScheduledMeeting.findById(req.params.meetingId)
@@ -16,24 +70,31 @@ router.get('/:meetingId', authMiddleware, async (req, res) => {
       return res.status(404).send({ message: 'Meeting not found' });
     }
 
-    const minutes = await MeetingMinute.find({
-      meeting: req.params.meetingId,
-      isDeleted: false
-    })
-      .populate('createdBy', 'firstName lastName email')
-      .sort({ order: 1, createdAt: 1 });
+    const [minutes, transcript] = await Promise.all([
+      MeetingMinute.find({
+        meeting: req.params.meetingId,
+        isDeleted: false,
+        source: { $in: ['scribe', null] }
+      })
+        .populate('createdBy', 'firstName lastName email')
+        .sort({ order: 1, createdAt: 1 }),
+      MeetingMinute.find({
+        meeting: req.params.meetingId,
+        isDeleted: false,
+        source: 'livekit_stt'
+      })
+        .populate('createdBy', 'firstName lastName email')
+        .sort({ createdAt: 1 })
+    ]);
 
-    // Calculate permissions
     const isCreator = meeting.createdBy._id.toString() === req.user.id;
     const isScribe = meeting.currentScribe && meeting.currentScribe._id.toString() === req.user.id;
-    const isAttendee = meeting.attendees.some(a => a.user._id.toString() === req.user.id);
+    const isAttendee = meeting.attendees.some((a) => a.user._id.toString() === req.user.id);
 
-    // FIXED: Can take minutes if meeting has started AND (is creator with no scribe OR is scribe)
-    const canTakeMinutes = meeting.meetingStarted && !meeting.meetingEnded && (
-      (isCreator && !meeting.currentScribe) || // Creator when no scribe assigned
-      (isCreator && isScribe) ||                // Creator who is also the scribe
-      isScribe                                   // Assigned scribe
-    );
+    const canTakeMinutes =
+      meeting.meetingStarted &&
+      !meeting.meetingEnded &&
+      ((isCreator && !meeting.currentScribe) || (isCreator && isScribe) || isScribe);
 
     const permissions = {
       canTakeMinutes,
@@ -46,12 +107,16 @@ router.get('/:meetingId', authMiddleware, async (req, res) => {
 
     res.status(200).send({
       minutes,
+      transcript,
+      aiSummaries: meeting.aiSummaries || { status: 'idle' },
       permissions,
       meetingState: {
         currentScribe: meeting.currentScribe,
         meetingStarted: meeting.meetingStarted,
         meetingEnded: meeting.meetingEnded,
-        status: meeting.status
+        status: meeting.status,
+        meetingMode: meeting.meetingMode || 'online',
+        liveCall: meeting.liveCall || null
       }
     });
   } catch (err) {
@@ -60,71 +125,112 @@ router.get('/:meetingId', authMiddleware, async (req, res) => {
   }
 });
 
-// Add a new minute - FIXED PERMISSION LOGIC
+// Save a live speech-to-text point from the LiveKit call
+router.post('/:meetingId/transcript', authMiddleware, async (req, res) => {
+  try {
+    const { text, speakerName = '', speakerIdentity = '', segmentId = '', isFinal = true } = req.body || {};
+    const cleaned = String(text || '').trim();
+    if (!cleaned) {
+      return res.status(400).send({ message: 'Transcript text is required' });
+    }
+
+    const meeting = await ScheduledMeeting.findById(req.params.meetingId);
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
+    if (meeting.meetingEnded) {
+      return res.status(400).send({ message: 'Meeting has ended' });
+    }
+
+    let entry = null;
+    if (segmentId) {
+      entry = await MeetingMinute.findOne({
+        meeting: meeting._id,
+        source: 'livekit_stt',
+        segmentId
+      });
+    }
+
+    if (entry) {
+      entry.content = cleaned;
+      entry.isFinal = Boolean(isFinal);
+      if (speakerName) entry.speakerName = speakerName;
+      await entry.save();
+    } else {
+      const last = await MeetingMinute.findOne({ meeting: meeting._id }).sort({ order: -1 });
+      entry = await MeetingMinute.create({
+        meeting: meeting._id,
+        content: cleaned,
+        source: 'livekit_stt',
+        speakerName: speakerName || 'Participant',
+        speakerIdentity: speakerIdentity || req.user.id,
+        segmentId,
+        isFinal: Boolean(isFinal),
+        createdBy: req.user.id,
+        isScribe: false,
+        order: last ? last.order + 1 : 1
+      });
+    }
+
+    return res.status(201).send({ entry });
+  } catch (err) {
+    console.error('[POST /api/minutes/:meetingId/transcript]', err);
+    return res.status(500).send({ message: 'Failed to save transcript point' });
+  }
+});
+
+// Manually generate / refresh both AI summaries (Scribe Minutes + LiveKit STT Transcript)
+router.post('/:meetingId/summarize', authMiddleware, async (req, res) => {
+  try {
+    const meeting = await ScheduledMeeting.findById(req.params.meetingId);
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
+
+    const aiSummaries = await generateAndPersistSummaries(meeting._id);
+    return res.status(200).send({ aiSummaries });
+  } catch (err) {
+    console.error('[POST /api/minutes/:meetingId/summarize]', err);
+    return res.status(500).send({ message: err.message || 'Failed to generate AI summaries' });
+  }
+});
+
+// Add a new scribe minute
 router.post('/:meetingId', authMiddleware, async (req, res) => {
   try {
     const { content } = req.body;
-
     if (!content || !content.trim()) {
       return res.status(400).send({ message: 'Content is required' });
     }
 
     const meeting = await ScheduledMeeting.findById(req.params.meetingId);
-
-    if (!meeting) {
-      return res.status(404).send({ message: 'Meeting not found' });
-    }
-
-    // CHECK 1: Meeting must have started
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
     if (!meeting.meetingStarted) {
-      return res.status(400).send({ 
-        message: 'Cannot add minutes before the meeting has started' 
-      });
+      return res.status(400).send({ message: 'Cannot add minutes before the meeting has started' });
     }
-
-    // CHECK 2: Meeting must not have ended
     if (meeting.meetingEnded) {
       return res.status(400).send({ message: 'Cannot add minutes to ended meeting' });
     }
 
-    // CHECK 3: Permission check - FIXED LOGIC
     const isCreator = meeting.createdBy.toString() === req.user.id;
     const isScribe = meeting.currentScribe && meeting.currentScribe.toString() === req.user.id;
-
-    // FIXED: Allow if:
-    // 1. Creator when no scribe is assigned, OR
-    // 2. User is the assigned scribe (regardless of if they're also creator)
     const canTakeMinutes = (isCreator && !meeting.currentScribe) || isScribe;
 
     if (!canTakeMinutes) {
-      // Provide helpful error message
       if (!isCreator && !isScribe) {
-        return res.status(403).send({ 
-          message: 'Only the meeting host or assigned scribe can take minutes' 
-        });
+        return res.status(403).send({ message: 'Only the meeting host or assigned scribe can take minutes' });
       }
       if (isCreator && meeting.currentScribe && !isScribe) {
-        return res.status(403).send({ 
-          message: 'A scribe has been assigned. Only the scribe can take minutes now.' 
-        });
+        return res.status(403).send({ message: 'A scribe has been assigned. Only the scribe can take minutes now.' });
       }
-      return res.status(403).send({ 
-        message: 'You do not have permission to take minutes' 
-      });
+      return res.status(403).send({ message: 'You do not have permission to take minutes' });
     }
 
-    // Get the next order number
-    const lastMinute = await MeetingMinute.findOne({
-      meeting: req.params.meetingId
-    }).sort({ order: -1 });
-
+    const lastMinute = await MeetingMinute.findOne({ meeting: req.params.meetingId }).sort({ order: -1 });
     const order = lastMinute ? lastMinute.order + 1 : 1;
 
     const minute = new MeetingMinute({
       meeting: req.params.meetingId,
       content: content.trim(),
+      source: 'scribe',
       createdBy: req.user.id,
-      isScribe: isScribe,
+      isScribe: Boolean(isScribe),
       order
     });
 
@@ -138,40 +244,28 @@ router.post('/:meetingId', authMiddleware, async (req, res) => {
   }
 });
 
-// Update a minute - ONLY BY CREATOR AND ONLY DURING MEETING
+// Update a scribe minute
 router.put('/:meetingId/:minuteId', authMiddleware, async (req, res) => {
   try {
     const { content } = req.body;
-
     if (!content || !content.trim()) {
       return res.status(400).send({ message: 'Content is required' });
     }
 
     const meeting = await ScheduledMeeting.findById(req.params.meetingId);
-
-    if (!meeting) {
-      return res.status(404).send({ message: 'Meeting not found' });
-    }
-
-    // Cannot edit after meeting has ended
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
     if (meeting.meetingEnded) {
       return res.status(400).send({ message: 'Cannot edit minutes after meeting has ended' });
     }
 
     const minute = await MeetingMinute.findById(req.params.minuteId);
-
-    if (!minute) {
-      return res.status(404).send({ message: 'Minute not found' });
-    }
-
-    // Only the author/creator of the minute can edit it
+    if (!minute) return res.status(404).send({ message: 'Minute not found' });
     if (minute.createdBy.toString() !== req.user.id) {
       return res.status(403).send({ message: 'You can only edit your own minutes' });
     }
 
     minute.content = content.trim();
     await minute.save();
-
     res.status(200).send({ minute });
   } catch (err) {
     console.error(err);
@@ -179,27 +273,17 @@ router.put('/:meetingId/:minuteId', authMiddleware, async (req, res) => {
   }
 });
 
-// Delete a minute - ONLY BY CREATOR AND ONLY DURING MEETING
+// Delete a scribe minute
 router.delete('/:meetingId/:minuteId', authMiddleware, async (req, res) => {
   try {
     const meeting = await ScheduledMeeting.findById(req.params.meetingId);
-
-    if (!meeting) {
-      return res.status(404).send({ message: 'Meeting not found' });
-    }
-
-    // Cannot delete after meeting has ended
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
     if (meeting.meetingEnded) {
       return res.status(400).send({ message: 'Cannot delete minutes after meeting has ended' });
     }
 
     const minute = await MeetingMinute.findById(req.params.minuteId);
-
-    if (!minute) {
-      return res.status(404).send({ message: 'Minute not found' });
-    }
-
-    // Only the author/creator can delete their own minutes
+    if (!minute) return res.status(404).send({ message: 'Minute not found' });
     if (minute.createdBy.toString() !== req.user.id) {
       return res.status(403).send({ message: 'You can only delete your own minutes' });
     }
@@ -220,29 +304,18 @@ router.delete('/:meetingId/:minuteId', authMiddleware, async (req, res) => {
 router.post('/:meetingId/scribe/approve', authMiddleware, async (req, res) => {
   try {
     const { userId } = req.body;
-
-    if (!userId) {
-      return res.status(400).send({ message: 'User ID is required' });
-    }
+    if (!userId) return res.status(400).send({ message: 'User ID is required' });
 
     const meeting = await ScheduledMeeting.findById(req.params.meetingId);
-
-    if (!meeting) {
-      return res.status(404).send({ message: 'Meeting not found' });
-    }
-
-    // Only creator can approve scribe
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
     if (meeting.createdBy.toString() !== req.user.id) {
       return res.status(403).send({ message: 'Only the meeting creator can approve a scribe' });
     }
-
     if (meeting.meetingEnded) {
       return res.status(400).send({ message: 'Cannot change scribe after meeting has ended' });
     }
 
-    // Check if user is an attendee
-    const isAttendee = meeting.attendees.some(a => a.user.toString() === userId);
-
+    const isAttendee = meeting.attendees.some((a) => a.user.toString() === userId);
     if (!isAttendee) {
       return res.status(400).send({ message: 'User must be an attendee to become scribe' });
     }
@@ -252,11 +325,7 @@ router.post('/:meetingId/scribe/approve', authMiddleware, async (req, res) => {
     await meeting.save();
 
     const scribe = await User.findById(userId).select('firstName lastName email');
-
-    res.status(200).send({
-      message: 'Scribe approved successfully',
-      scribe
-    });
+    res.status(200).send({ message: 'Scribe approved successfully', scribe });
   } catch (err) {
     console.error(err);
     res.status(500).send({ message: 'Server error' });
@@ -267,16 +336,10 @@ router.post('/:meetingId/scribe/approve', authMiddleware, async (req, res) => {
 router.post('/:meetingId/scribe/remove', authMiddleware, async (req, res) => {
   try {
     const meeting = await ScheduledMeeting.findById(req.params.meetingId);
-
-    if (!meeting) {
-      return res.status(404).send({ message: 'Meeting not found' });
-    }
-
-    // Only creator can remove scribe
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
     if (meeting.createdBy.toString() !== req.user.id) {
       return res.status(403).send({ message: 'Only the meeting creator can remove a scribe' });
     }
-
     if (meeting.meetingEnded) {
       return res.status(400).send({ message: 'Cannot change scribe after meeting has ended' });
     }
@@ -284,62 +347,40 @@ router.post('/:meetingId/scribe/remove', authMiddleware, async (req, res) => {
     meeting.currentScribe = null;
     meeting.scribeApprovedAt = null;
     await meeting.save();
-
-    res.status(200).send({
-      message: 'Scribe removed successfully'
-    });
+    res.status(200).send({ message: 'Scribe removed successfully' });
   } catch (err) {
     console.error(err);
     res.status(500).send({ message: 'Server error' });
   }
 });
 
-// Start meeting - WITH ALL VALIDATIONS
+// Start meeting -> rings all participants if online
 router.post('/:meetingId/start', authMiddleware, async (req, res) => {
   try {
     const meeting = await ScheduledMeeting.findById(req.params.meetingId);
-
-    if (!meeting) {
-      return res.status(404).send({ message: 'Meeting not found' });
-    }
-
-    // Only creator can start meeting
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
     if (meeting.createdBy.toString() !== req.user.id) {
       return res.status(403).send({ message: 'Only the meeting creator can start the meeting' });
     }
-
-    // Must be approved by HOD
     if (meeting.status !== 'approved') {
-      return res.status(400).send({ 
+      return res.status(400).send({
         message: 'Meeting must be approved by HOD before it can be started',
         currentStatus: meeting.status
       });
     }
-
-    // Cannot start cancelled meetings
-    if (meeting.status === 'cancelled') {
-      return res.status(400).send({ message: 'Cannot start a cancelled meeting' });
-    }
-
-    // Already started
     if (meeting.meetingStarted) {
       return res.status(400).send({ message: 'Meeting has already been started' });
     }
 
-    // Check if current time is within allowed window
     const now = new Date();
     const meetingTime = new Date(meeting.meeting_datetime);
     const meetingEndTime = new Date(meeting.meeting_end_datetime);
-    
-    // Allow starting 15 minutes before scheduled time
     const allowedStartTime = new Date(meetingTime.getTime() - 15 * 60000);
-    
-    // Check if meeting time has passed (with 1 hour grace period)
     const graceEndTime = new Date(meetingEndTime.getTime() + 60 * 60000);
-    
+
     if (now < allowedStartTime) {
       const minutesUntil = Math.ceil((allowedStartTime - now) / 60000);
-      return res.status(400).send({ 
+      return res.status(400).send({
         message: `Meeting can only be started 15 minutes before scheduled time. Please wait ${minutesUntil} minutes.`,
         scheduledTime: meetingTime,
         currentTime: now
@@ -347,22 +388,53 @@ router.post('/:meetingId/start', authMiddleware, async (req, res) => {
     }
 
     if (now > graceEndTime) {
-      // AUTO-CANCEL: Meeting time has passed
       meeting.status = 'cancelled';
       meeting.cancellationReason = 'Meeting not started by the user! Meeting cancelled due to overtime.';
       meeting.cancelledBy = req.user.id;
       meeting.cancelledAt = now;
       await meeting.save();
-
-      return res.status(400).send({ 
-        message: 'Meeting time has expired. The meeting has been automatically cancelled.',
-        reason: 'Meeting not started by the user! Meeting cancelled due to overtime.'
+      return res.status(400).send({
+        message: 'Meeting time has expired. The meeting has been automatically cancelled.'
       });
     }
 
-    // All checks passed - start the meeting
     meeting.meetingStarted = true;
-    meeting.meetingStartedAt = new Date();
+    meeting.meetingStartedAt = now;
+
+    if (meeting.meetingMode !== 'offline') {
+      const hostId = String(meeting.createdBy);
+      const targetIds = Array.from(
+        new Set([
+          ...(meeting.attendees || []).map((a) => String(a.user?._id || a.user)),
+          ...(meeting.currentScribe ? [String(meeting.currentScribe)] : [])
+        ])
+      ).filter((uid) => uid && uid !== hostId && mongoose.isValidObjectId(uid));
+
+      const roomName = buildMeetingRoomName(meeting._id);
+      const session = await CallSession.create({
+        host: meeting.createdBy,
+        roomName,
+        callType: 'video',
+        isGroupCall: true,
+        title: meeting.meeting_name,
+        status: 'ringing',
+        startedAt: now,
+        participants: [
+          { user: meeting.createdBy, status: 'joined', joinedAt: now },
+          ...targetIds.map((uid) => ({ user: uid, status: 'ringing' }))
+        ]
+      });
+
+      meeting.liveCall = {
+        provider: 'livekit',
+        roomName,
+        callSessionId: session._id,
+        startedAt: now,
+        endedAt: null,
+        ringedParticipantIds: targetIds
+      };
+    }
+
     await meeting.save();
 
     res.status(200).send({
@@ -375,37 +447,40 @@ router.post('/:meetingId/start', authMiddleware, async (req, res) => {
   }
 });
 
-// End meeting - CHANGES STATUS TO COMPLETED
+// End meeting -> ends CallSession & triggers dual AI summarization
 router.post('/:meetingId/end', authMiddleware, async (req, res) => {
   try {
     const meeting = await ScheduledMeeting.findById(req.params.meetingId);
-
-    if (!meeting) {
-      return res.status(404).send({ message: 'Meeting not found' });
-    }
-
-    // Only creator can end meeting
+    if (!meeting) return res.status(404).send({ message: 'Meeting not found' });
     if (meeting.createdBy.toString() !== req.user.id) {
       return res.status(403).send({ message: 'Only the meeting creator can end the meeting' });
     }
-
     if (meeting.status === 'cancelled') {
       return res.status(400).send({ message: 'Cannot end a cancelled meeting' });
     }
-
     if (meeting.meetingEnded) {
       return res.status(400).send({ message: 'Meeting has already been ended' });
     }
 
-    // Change status to 'completed' when ending meeting
     meeting.meetingEnded = true;
     meeting.meetingEndedAt = new Date();
     meeting.status = 'completed';
+
+    if (meeting.liveCall?.callSessionId) {
+      await CallSession.updateOne(
+        { _id: meeting.liveCall.callSessionId },
+        { $set: { status: 'ended', endedAt: new Date() } }
+      );
+      meeting.liveCall.endedAt = new Date();
+    }
+
     await meeting.save();
+    const aiSummaries = await generateAndPersistSummaries(meeting._id);
 
     res.status(200).send({
       message: 'Meeting ended successfully',
-      meeting
+      meeting,
+      aiSummaries
     });
   } catch (err) {
     console.error(err);
@@ -413,38 +488,51 @@ router.post('/:meetingId/end', authMiddleware, async (req, res) => {
   }
 });
 
-// Poll for updates
+// Poll for updates (scribe minutes, transcript points, AI summary state)
 router.get('/:meetingId/poll', authMiddleware, async (req, res) => {
   try {
     const { lastUpdate } = req.query;
     const lastUpdateDate = lastUpdate ? new Date(lastUpdate) : new Date(0);
 
-    const updates = await MeetingMinute.find({
-      meeting: req.params.meetingId,
-      isDeleted: false,
-      updatedAt: { $gt: lastUpdateDate }
-    })
-      .populate('createdBy', 'firstName lastName email')
-      .sort({ order: 1 });
-
-    const deleted = await MeetingMinute.find({
-      meeting: req.params.meetingId,
-      isDeleted: true,
-      deletedAt: { $gt: lastUpdateDate }
-    }).select('_id');
-
-    const meeting = await ScheduledMeeting.findById(req.params.meetingId)
-  .select('currentScribe meetingStarted meetingEnded status')
-  .populate('currentScribe', 'firstName lastName email');
+    const [updates, transcriptUpdates, deleted, meeting] = await Promise.all([
+      MeetingMinute.find({
+        meeting: req.params.meetingId,
+        isDeleted: false,
+        source: { $in: ['scribe', null] },
+        updatedAt: { $gt: lastUpdateDate }
+      })
+        .populate('createdBy', 'firstName lastName email')
+        .sort({ order: 1 }),
+      MeetingMinute.find({
+        meeting: req.params.meetingId,
+        isDeleted: false,
+        source: 'livekit_stt',
+        updatedAt: { $gt: lastUpdateDate }
+      })
+        .populate('createdBy', 'firstName lastName email')
+        .sort({ createdAt: 1 }),
+      MeetingMinute.find({
+        meeting: req.params.meetingId,
+        isDeleted: true,
+        deletedAt: { $gt: lastUpdateDate }
+      }).select('_id'),
+      ScheduledMeeting.findById(req.params.meetingId)
+        .select('currentScribe meetingStarted meetingEnded status meetingMode liveCall aiSummaries')
+        .populate('currentScribe', 'firstName lastName email')
+    ]);
 
     res.status(200).send({
       updates,
-      deleted: deleted.map(d => d._id.toString()),
+      transcriptUpdates,
+      deleted: deleted.map((d) => d._id.toString()),
+      aiSummaries: meeting?.aiSummaries || null,
       meetingState: {
-        currentScribe: meeting.currentScribe,
-        meetingStarted: meeting.meetingStarted,
-        meetingEnded: meeting.meetingEnded,
-        status: meeting.status
+        currentScribe: meeting?.currentScribe || null,
+        meetingStarted: meeting?.meetingStarted || false,
+        meetingEnded: meeting?.meetingEnded || false,
+        status: meeting?.status || '',
+        meetingMode: meeting?.meetingMode || 'online',
+        liveCall: meeting?.liveCall || null
       },
       timestamp: new Date().toISOString()
     });

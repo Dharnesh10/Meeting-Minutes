@@ -1225,18 +1225,22 @@ export default function Home({ type = 'all' }) {
                       </Typography>
 
                       <Stack direction="row" spacing={0.55} alignItems="center" sx={{ mt: 0.45, minWidth: 0 }}>
-                        <MeetingRoomOutlined
-                          sx={{ fontSize: 14, color: 'text.secondary', flexShrink: 0 }}
-                        />
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          sx={{ fontSize: '0.75rem', fontWeight: 500 }}
-                          noWrap
-                        >
-                          {meeting.venue?.name || 'Venue TBA'}
-                          {meeting.venue?.code ? ` (${meeting.venue.code})` : ''}
-                        </Typography>
+                        {meeting.meetingMode === 'offline' ? (
+                          <>
+                            <MeetingRoomOutlined sx={{ fontSize: 14, color: 'text.secondary', flexShrink: 0 }} />
+                            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.75rem', fontWeight: 500 }} noWrap>
+                              {meeting.venue?.name || 'Venue TBA'}
+                              {meeting.venue?.code ? ` (${meeting.venue.code})` : ''}
+                            </Typography>
+                          </>
+                        ) : (
+                          <>
+                            <Schedule sx={{ fontSize: 14, color: 'primary.main', flexShrink: 0 }} />
+                            <Typography variant="caption" color="primary.main" sx={{ fontSize: '0.75rem', fontWeight: 600 }} noWrap>
+                              Online • LiveKit Call
+                            </Typography>
+                          </>
+                        )}
                       </Stack>
                     </Box>
                   </Box>

@@ -976,16 +976,32 @@ export default function MeetingDetails() {
 
         <Stack direction="row" spacing={0.85} alignItems="center">
           {!isOfflineMeeting && meeting.status === 'approved' && !isMeetingClosed && (
-            <Button
-              size="small"
-              variant="contained"
-              startIcon={callLoading ? <CircularProgress size={14} color="inherit" /> : <VideocamOutlined />}
-              disabled={callLoading}
-              onClick={() => handleJoinCall(false)}
-              sx={{ textTransform: 'none' }}
+            <Tooltip
+              title={
+                !meeting.meetingStarted
+                  ? 'Waiting for the host to start the meeting'
+                  : 'Join the live video call'
+              }
             >
-              Join LiveKit Call
-            </Button>
+              <span>
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={
+                    callLoading ? (
+                      <CircularProgress size={14} color="inherit" />
+                    ) : (
+                      <VideocamOutlined />
+                    )
+                  }
+                  disabled={!meeting.meetingStarted || callLoading}
+                  onClick={() => handleJoinCall(false)}
+                  sx={{ textTransform: 'none' }}
+                >
+                  {meeting.meetingStarted ? 'Join LiveKit Call' : 'Waiting for Host'}
+                </Button>
+              </span>
+            </Tooltip>
           )}
           <Chip size="small" label={`${onlineCount} online`} variant="outlined" />
           <IconButton size="small" onClick={handleManualRefresh} disabled={refreshing} sx={{ border: '1px solid', borderColor: 'divider' }}>

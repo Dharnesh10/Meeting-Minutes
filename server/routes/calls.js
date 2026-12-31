@@ -92,52 +92,64 @@ router.post('/token', auth, async (req, res) => {
 
     if (roomType === 'meeting' && mongoose.isValidObjectId(roomId)) {
       const meeting = await ScheduledMeeting.findById(roomId);
-      if (meeting) {
-        let session = null;
-        if (meeting.liveCall?.callSessionId) {
-          session = await CallSession.findById(meeting.liveCall.callSessionId);
-        }
+      if (!meeting) {
+        return res.status(404).json({ message: 'Meeting not found' });
+      }
+      if (!meeting.meetingStarted) {
+        return res.status(403).json({
+          message: 'Meeting has not been started by the host yet.'
+        });
+      }
+      if (meeting.meetingEnded || meeting.status === 'completed' || meeting.status === 'cancelled') {
+        return res.status(400).json({
+          message: 'This meeting has already ended.'
+        });
+      }
 
-        if (session && session.status !== 'ended') {
-          roomName = session.roomName;
-          upsertParticipant(session, userObjectId, 'joined');
-          session.status = 'active';
-          await session.save();
-          callSessionId = String(session._id);
-        } else {
-          roomName = buildUniqueRoomName(`meet-${roomId}`);
-          const targetIds = Array.from(
-            new Set([
-              ...(meeting.attendees || []).map((a) => String(a.user?._id || a.user)),
-              ...(meeting.currentScribe ? [String(meeting.currentScribe)] : [])
-            ])
-          ).filter((uid) => uid && uid !== userId && mongoose.isValidObjectId(uid));
+      let session = null;
+      if (meeting.liveCall?.callSessionId) {
+        session = await CallSession.findById(meeting.liveCall.callSessionId);
+      }
 
-          session = await CallSession.create({
-            host: userObjectId,
-            roomName,
-            callType: audioOnly ? 'audio' : 'video',
-            isGroupCall: true,
-            title: meeting.meeting_name,
-            status: 'active',
-            startedAt: new Date(),
-            participants: [
-              { user: userObjectId, status: 'joined', joinedAt: new Date() },
-              ...targetIds.map((uid) => ({ user: uid, status: 'ringing' }))
-            ]
-          });
+      if (session && session.status !== 'ended') {
+        roomName = session.roomName;
+        upsertParticipant(session, userObjectId, 'joined');
+        session.status = 'active';
+        await session.save();
+        callSessionId = String(session._id);
+      } else {
+        roomName = buildUniqueRoomName(`meet-${roomId}`);
+        const targetIds = Array.from(
+          new Set([
+            ...(meeting.attendees || []).map((a) => String(a.user?._id || a.user)),
+            ...(meeting.currentScribe ? [String(meeting.currentScribe)] : [])
+          ])
+        ).filter((uid) => uid && uid !== userId && mongoose.isValidObjectId(uid));
 
-          meeting.liveCall = {
-            provider: 'livekit',
-            roomName,
-            callSessionId: session._id,
-            startedAt: new Date(),
-            endedAt: null,
-            ringedParticipantIds: targetIds
-          };
-          await meeting.save();
-          callSessionId = String(session._id);
-        }
+        session = await CallSession.create({
+          host: userObjectId,
+          roomName,
+          callType: audioOnly ? 'audio' : 'video',
+          isGroupCall: true,
+          title: meeting.meeting_name,
+          status: 'active',
+          startedAt: new Date(),
+          participants: [
+            { user: userObjectId, status: 'joined', joinedAt: new Date() },
+            ...targetIds.map((uid) => ({ user: uid, status: 'ringing' }))
+          ]
+        });
+
+        meeting.liveCall = {
+          provider: 'livekit',
+          roomName,
+          callSessionId: session._id,
+          startedAt: new Date(),
+          endedAt: null,
+          ringedParticipantIds: targetIds
+        };
+        await meeting.save();
+        callSessionId = String(session._id);
       }
     } else if (roomType === 'chat' && mongoose.isValidObjectId(roomId)) {
       const convObjectId = new mongoose.Types.ObjectId(roomId);

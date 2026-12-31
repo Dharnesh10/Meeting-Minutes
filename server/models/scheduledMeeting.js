@@ -16,14 +16,28 @@ const attendeeSchema = new mongoose.Schema({
   }
 }, { _id: false });
 
-const summarySectionSchema = new mongoose.Schema({
-  overview: { type: String, default: '' },
-  keyPoints: [{ type: String }],
-  decisions: [{ type: String }],
-  actionItems: [{ type: String }],
-  generatedAt: { type: Date, default: null },
-  model: { type: String, default: '' }
-}, { _id: false });
+const summaryActionItemSchema = new mongoose.Schema(
+  {
+    responsible: { type: String, default: 'Unassigned' },
+    task: { type: String, default: '' },
+    deadline: { type: String, default: 'TBD' }
+  },
+  { _id: false }
+);
+
+const summarySectionSchema = new mongoose.Schema(
+  {
+    overview: { type: String, default: '' },
+    discussionPoints: [{ type: String }],
+    decisions: [{ type: String }],
+    actionItems: [summaryActionItemSchema],
+    pendingItems: [{ type: String }],
+    conclusion: { type: String, default: '' },
+    generatedAt: { type: Date, default: null },
+    model: { type: String, default: '' }
+  },
+  { _id: false }
+);
 
 const scheduledMeetingSchema = new mongoose.Schema(
   {

@@ -132,6 +132,32 @@ export default function CallRoomDialog() {
     };
   }, [isMeetingCall, sttEnabled, open, activeCall?.roomId, activeCall?.userId, activeCall?.userName]);
 
+  // Attendance heartbeat for every participant inside an online meeting LiveKit call
+  useEffect(() => {
+    if (!isMeetingCall) return;
+    const token = localStorage.getItem('token');
+    if (!token) return;
+
+    const sendHeartbeat = () => {
+      fetch(`${API_CONFIG.baseURL}/attendance/${activeCall.roomId}/heartbeat`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      }).catch(() => {});
+    };
+
+    sendHeartbeat();
+    const timer = setInterval(sendHeartbeat, 5000);
+
+    return () => {
+      clearInterval(timer);
+      fetch(`${API_CONFIG.baseURL}/attendance/${activeCall.roomId}/leave`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        keepalive: true
+      }).catch(() => {});
+    };
+  }, [isMeetingCall, activeCall?.roomId]);
+
   const handleClose = async () => {
     setCallError('');
     setLastTranscriptLine('');

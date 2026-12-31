@@ -215,9 +215,11 @@ function AiSummaryCard({ title, summary, isClosed, onRegenerate, regenerating })
 
   const hasContent = Boolean(
     summary?.overview ||
-      summary?.keyPoints?.length ||
+      summary?.discussionPoints?.length ||
       summary?.decisions?.length ||
-      summary?.actionItems?.length
+      summary?.actionItems?.length ||
+      summary?.pendingItems?.length ||
+      summary?.conclusion
   );
 
   return (
@@ -225,23 +227,16 @@ function AiSummaryCard({ title, summary, isClosed, onRegenerate, regenerating })
       variant="outlined"
       sx={{
         mt: 2.25,
-        p: 2,
+        p: 2.25,
         borderRadius: 2,
         borderColor: alpha(theme.palette.primary.main, 0.3),
         bgcolor: alpha(theme.palette.primary.main, isDark ? 0.08 : 0.03)
       }}
     >
-      <Stack
-        direction="row"
-        justifyContent="space-between"
-        alignItems="center"
-        flexWrap="wrap"
-        gap={1}
-        sx={{ mb: 1.25 }}
-      >
+      <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 1.5 }}>
         <Stack direction="row" spacing={0.8} alignItems="center">
           <AutoAwesome sx={{ fontSize: 18, color: 'primary.main' }} />
-          <Typography sx={{ fontSize: '0.88rem', fontWeight: 700 }}>{title}</Typography>
+          <Typography sx={{ fontSize: '0.92rem', fontWeight: 700 }}>{title}</Typography>
           {summary?.model && (
             <Chip size="small" variant="outlined" label={summary.model} sx={{ height: 20, fontSize: '0.64rem' }} />
           )}
@@ -264,30 +259,24 @@ function AiSummaryCard({ title, summary, isClosed, onRegenerate, regenerating })
       {!hasContent ? (
         <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.78rem' }}>
           {isClosed
-            ? 'Click "Generate / Refresh AI Summary" to create the final AI summary for this tab.'
+            ? 'Click "Generate / Refresh AI Summary" to create the structured AI meeting minutes.'
             : 'The final AI summary for this tab will be generated automatically once the meeting is completed.'}
         </Typography>
       ) : (
-        <Stack spacing={1.25}>
+        <Stack spacing={1.75}>
           {summary.overview && (
             <Box>
-              <Typography variant="caption" fontWeight={700} color="text.secondary" display="block">
-                OVERVIEW
-              </Typography>
-              <Typography sx={{ fontSize: '0.83rem', lineHeight: 1.5 }}>{summary.overview}</Typography>
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, mb: 0.4 }}>1. Meeting Overview</Typography>
+              <Typography sx={{ fontSize: '0.83rem', lineHeight: 1.55 }}>{summary.overview}</Typography>
             </Box>
           )}
 
-          {summary.keyPoints?.length > 0 && (
+          {summary.discussionPoints?.length > 0 && (
             <Box>
-              <Typography variant="caption" fontWeight={700} color="text.secondary" display="block">
-                KEY POINTS
-              </Typography>
-              <Stack spacing={0.35} sx={{ mt: 0.35 }}>
-                {summary.keyPoints.map((pt, i) => (
-                  <Typography key={i} sx={{ fontSize: '0.81rem' }}>
-                    • {pt}
-                  </Typography>
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, mb: 0.4 }}>2. Discussion Points</Typography>
+              <Stack spacing={0.35}>
+                {summary.discussionPoints.map((pt, i) => (
+                  <Typography key={i} sx={{ fontSize: '0.82rem', lineHeight: 1.5 }}>• {pt}</Typography>
                 ))}
               </Stack>
             </Box>
@@ -295,14 +284,10 @@ function AiSummaryCard({ title, summary, isClosed, onRegenerate, regenerating })
 
           {summary.decisions?.length > 0 && (
             <Box>
-              <Typography variant="caption" fontWeight={700} color="text.secondary" display="block">
-                DECISIONS
-              </Typography>
-              <Stack spacing={0.35} sx={{ mt: 0.35 }}>
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, mb: 0.4 }}>3. Decisions Taken</Typography>
+              <Stack spacing={0.35}>
                 {summary.decisions.map((d, i) => (
-                  <Typography key={i} sx={{ fontSize: '0.81rem' }}>
-                    • {d}
-                  </Typography>
+                  <Typography key={i} sx={{ fontSize: '0.82rem', lineHeight: 1.5 }}>• {d}</Typography>
                 ))}
               </Stack>
             </Box>
@@ -310,16 +295,45 @@ function AiSummaryCard({ title, summary, isClosed, onRegenerate, regenerating })
 
           {summary.actionItems?.length > 0 && (
             <Box>
-              <Typography variant="caption" fontWeight={700} color="text.secondary" display="block">
-                ACTION ITEMS
-              </Typography>
-              <Stack spacing={0.35} sx={{ mt: 0.35 }}>
-                {summary.actionItems.map((a, i) => (
-                  <Typography key={i} sx={{ fontSize: '0.81rem' }}>
-                    • {a}
-                  </Typography>
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, mb: 0.6 }}>4. Action Items</Typography>
+              <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 1.5 }}>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell sx={{ fontWeight: 700, fontSize: '0.74rem' }}>Responsible</TableCell>
+                      <TableCell sx={{ fontWeight: 700, fontSize: '0.74rem' }}>Task</TableCell>
+                      <TableCell sx={{ fontWeight: 700, fontSize: '0.74rem' }}>Deadline</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {summary.actionItems.map((item, i) => (
+                      <TableRow key={i}>
+                        <TableCell sx={{ fontSize: '0.79rem', fontWeight: 600 }}>{item.responsible || 'Unassigned'}</TableCell>
+                        <TableCell sx={{ fontSize: '0.79rem' }}>{item.task}</TableCell>
+                        <TableCell sx={{ fontSize: '0.79rem' }}>{item.deadline || 'TBD'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Box>
+          )}
+
+          {summary.pendingItems?.length > 0 && (
+            <Box>
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, mb: 0.4 }}>5. Pending Items</Typography>
+              <Stack spacing={0.35}>
+                {summary.pendingItems.map((p, i) => (
+                  <Typography key={i} sx={{ fontSize: '0.82rem', lineHeight: 1.5 }}>• {p}</Typography>
                 ))}
               </Stack>
+            </Box>
+          )}
+
+          {summary.conclusion && (
+            <Box>
+              <Typography sx={{ fontSize: '0.8rem', fontWeight: 700, mb: 0.4 }}>6. Conclusion</Typography>
+              <Typography sx={{ fontSize: '0.83rem', lineHeight: 1.55 }}>{summary.conclusion}</Typography>
             </Box>
           )}
         </Stack>
@@ -1090,9 +1104,21 @@ export default function MeetingDetails() {
               <TextField
                 fullWidth
                 size="small"
-                placeholder={!meeting.meetingStarted ? 'Start meeting to add minutes...' : 'Add a scribe minute point...'}
+                multiline
+                maxRows={4}
+                placeholder={
+                  !meeting.meetingStarted
+                    ? 'Start meeting to add minutes...'
+                    : 'Type a minute and press Enter (Shift+Enter for new line)...'
+                }
                 value={newMinute}
                 onChange={(e) => setNewMinute(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleAddMinute();
+                  }
+                }}
                 disabled={!meeting.meetingStarted || addingMinute}
               />
               <Button variant="contained" size="small" startIcon={<Send />} onClick={handleAddMinute} disabled={!newMinute.trim() || !meeting.meetingStarted || addingMinute}>

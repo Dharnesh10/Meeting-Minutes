@@ -18,7 +18,8 @@ import {
   MenuItem,
   ListItemIcon,
   ListItemText,
-  CircularProgress
+  CircularProgress,
+  Collapse
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
@@ -37,12 +38,16 @@ import {
   Park,
   Schedule,
   Check,
-  ExpandMore
+  ExpandMore,
+  ExpandLess
 } from '@mui/icons-material';
 import API_CONFIG from '../config/api';
 import SeasonalBackground from './SeasonalBackground';
 import { useThemeToggle } from './ThemeProvider';
 import { SEASON_THEMES, getSeasonByMonth } from '../utils/seasonTheme';
+
+// Comment out the next line to remove the Test Accounts toggle and section:
+const SHOW_TEST_ACCOUNTS_TOGGLE = true;
 
 const TEST_ACCOUNTS = [
   { role: 'Admin', email: 'admin@college.edu' },
@@ -103,6 +108,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [seasonAnchor, setSeasonAnchor] = useState(null);
+  const [showTestAccounts, setShowTestAccounts] = useState(false);
 
   const detectedSeason = getSeasonByMonth();
   const detectedLabel = SEASON_THEMES[detectedSeason]?.label || 'Winter';
@@ -589,95 +595,132 @@ export default function Login() {
               </Typography>
             </Box>
 
-            {/* Theme-Aware Clickable Test Accounts */}
-            <Divider sx={{ my: 2.25 }} />
+            {/* Theme-Aware Toggleable Test Accounts */}
+            {typeof SHOW_TEST_ACCOUNTS_TOGGLE !== 'undefined' && SHOW_TEST_ACCOUNTS_TOGGLE && (
+              <>
+                <Divider sx={{ my: 2.25 }} />
 
-            <Box
-              sx={{
-                p: 1.5,
-                borderRadius: 1.75,
-                border: '1px dashed',
-                borderColor: 'divider',
-                bgcolor: 'transparent'
-              }}
-            >
-              <Stack
-                direction="row"
-                justifyContent="space-between"
-                alignItems="center"
-                sx={{ mb: 1 }}
-              >
-                <Typography
-                  variant="caption"
-                  sx={{
-                    fontSize: '0.68rem',
-                    fontWeight: 700,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase',
-                    color: 'text.secondary'
-                  }}
-                >
-                  Test Accounts
-                </Typography>
-                <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
-                  Password: <Box component="strong" sx={{ color: 'text.primary' }}>Password@123</Box>
-                </Typography>
-              </Stack>
+                <Box sx={{ display: 'flex', justifyContent: 'center', mb: showTestAccounts ? 1.25 : 0 }}>
+                  <Button
+                    type="button"
+                    size="small"
+                    variant="text"
+                    onClick={() => setShowTestAccounts((prev) => !prev)}
+                    endIcon={
+                      showTestAccounts ? (
+                        <ExpandLess sx={{ fontSize: '16px !important' }} />
+                      ) : (
+                        <ExpandMore sx={{ fontSize: '16px !important' }} />
+                      )
+                    }
+                    sx={{
+                      fontSize: '0.74rem',
+                      fontWeight: 600,
+                      color: 'text.secondary',
+                      textTransform: 'none',
+                      py: 0.35,
+                      px: 1.25,
+                      borderRadius: 1.5,
+                      '&:hover': {
+                        color: 'primary.main',
+                        bgcolor: alpha(theme.palette.primary.main, isDark ? 0.12 : 0.06)
+                      }
+                    }}
+                  >
+                    {showTestAccounts ? 'Hide Test Accounts' : 'Show Test Accounts'}
+                  </Button>
+                </Box>
 
-              <Stack spacing={0.6}>
-                {TEST_ACCOUNTS.map((acct) => {
-                  const isActive = data.email === acct.email;
-                  return (
-                    <Box
-                      key={acct.email}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => handleFillAccount(acct.email)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleFillAccount(acct.email);
-                        }
-                      }}
-                      sx={{
-                        px: 1.15,
-                        py: 0.65,
-                        borderRadius: 1.25,
-                        border: '1px solid',
-                        borderColor: isActive
-                          ? alpha(theme.palette.primary.main, 0.35)
-                          : 'divider',
-                        bgcolor: isActive
-                          ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06)
-                          : 'transparent',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 1,
-                        cursor: 'pointer',
-                        transition: 'border-color 0.14s ease, background-color 0.14s ease',
-                        '&:hover': {
-                          borderColor: 'primary.main',
-                          bgcolor: alpha(theme.palette.primary.main, isDark ? 0.12 : 0.05)
-                        }
-                      }}
+                <Collapse in={showTestAccounts} unmountOnExit>
+                  <Box
+                    sx={{
+                      p: 1.5,
+                      borderRadius: 1.75,
+                      border: '1px dashed',
+                      borderColor: 'divider',
+                      bgcolor: 'transparent'
+                    }}
+                  >
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      sx={{ mb: 1 }}
                     >
-                      <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'text.primary' }}>
-                        {acct.role}
-                      </Typography>
                       <Typography
                         variant="caption"
-                        color="text.secondary"
-                        sx={{ fontSize: '0.72rem' }}
-                        noWrap
+                        sx={{
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          letterSpacing: '0.05em',
+                          textTransform: 'uppercase',
+                          color: 'text.secondary'
+                        }}
                       >
-                        {acct.email}
+                        Test Accounts
                       </Typography>
-                    </Box>
-                  );
-                })}
-              </Stack>
-            </Box>
+                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                        Password: <Box component="strong" sx={{ color: 'text.primary' }}>Password@123</Box>
+                      </Typography>
+                    </Stack>
+
+                    <Stack spacing={0.6}>
+                      {TEST_ACCOUNTS.map((acct) => {
+                        const isActive = data.email === acct.email;
+                        return (
+                          <Box
+                            key={acct.email}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => handleFillAccount(acct.email)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleFillAccount(acct.email);
+                              }
+                            }}
+                            sx={{
+                              px: 1.15,
+                              py: 0.65,
+                              borderRadius: 1.25,
+                              border: '1px solid',
+                              borderColor: isActive
+                                ? alpha(theme.palette.primary.main, 0.35)
+                                : 'divider',
+                              bgcolor: isActive
+                                ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06)
+                                : 'transparent',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 1,
+                              cursor: 'pointer',
+                              transition: 'border-color 0.14s ease, background-color 0.14s ease',
+                              '&:hover': {
+                                borderColor: 'primary.main',
+                                bgcolor: alpha(theme.palette.primary.main, isDark ? 0.12 : 0.05)
+                              }
+                            }}
+                          >
+                            <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'text.primary' }}>
+                              {acct.role}
+                            </Typography>
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              sx={{ fontSize: '0.72rem' }}
+                              noWrap
+                            >
+                              {acct.email}
+                            </Typography>
+                          </Box>
+                        );
+                      })}
+                    </Stack>
+                  </Box>
+                </Collapse>
+              </>
+            )}
           </Box>
         </Paper>
       </Box>

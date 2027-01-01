@@ -418,16 +418,33 @@ router.post('/', authMiddleware, async (req, res) => {
     const meeting_end_datetime = new Date(meeting_datetime.getTime() + duration * 60000);
 
     if (normalizedMode === 'offline' && venue) {
-      const venueConflicts = await ScheduledMeeting.find({
+      // 1. Verify venue exists and check capacity against total attendees (including host if counted)
+      const venueDoc = await Venue.findById(venue).select('name code capacity');
+      if (!venueDoc) {
+        return res.status(404).send({ message: 'Selected venue not found' });
+      }
+
+      const totalParticipants = allAttendeeIds.size; // or allAttendeeIds.size + 1 if host also sits in the room
+      if (Number(venueDoc.capacity) > 0 && totalParticipants > Number(venueDoc.capacity)) {
+        return res.status(400).send({
+          message: `Selected venue "${venueDoc.name}" has a capacity of ${venueDoc.capacity}, which is not enough for ${totalParticipants} participant(s). Please choose a larger venue or switch to Online mode.`
+        });
+      }
+
+      // 2. Block if an active/ongoing meeting is currently in progress in this venue
+      const activeInVenue = await ScheduledMeeting.findOne({
         venue,
         meetingMode: 'offline',
-        status: { $in: ['pending_approval', 'approved'] },
-        $or: [
-          { meeting_datetime: { $gte: meeting_datetime, $lt: meeting_end_datetime } },
-          { meeting_end_datetime: { $gt: meeting_datetime, $lte: meeting_end_datetime } },
-          { meeting_datetime: { $lte: meeting_datetime }, meeting_end_datetime: { $gte: meeting_end_datetime } }
-        ]
-      });
+        meetingStarted: true,
+        meetingEnded: { $ne: true },
+        status: 'approved'
+      }).select('meeting_name meeting_host_name');
+
+      if (activeInVenue) {
+        return res.status(400).send({
+          message: `Venue "${venueDoc.name}" is currently occupied by an active meeting: "${activeInVenue.meeting_name}". Please select another venue.`
+        });
+      }
 
       if (venueConflicts.length > 0) {
         return res.status(400).send({

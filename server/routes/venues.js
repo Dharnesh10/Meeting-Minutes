@@ -4,11 +4,43 @@ const { Venue } = require('../models/venue');
 const { ScheduledMeeting } = require('../models/scheduledMeeting');
 const { User } = require('../models/user');
 
-// Get all venues
+// Get all active venues enriched with live active-meeting occupancy state
 router.get('/', authMiddleware, async (req, res) => {
   try {
-    const venues = await Venue.find({ isActive: true }).sort({ name: 1 });
-    res.status(200).send(venues);
+    const [venues, activeMeetings] = await Promise.all([
+      Venue.find({ isActive: true }).sort({ name: 1 }).lean(),
+      ScheduledMeeting.find({
+        meetingMode: 'offline',
+        meetingStarted: true,
+        meetingEnded: { $ne: true },
+        status: 'approved',
+        venue: { $ne: null }
+      })
+        .select('venue meeting_name meeting_host_name')
+        .lean()
+    ]);
+
+    const activeByVenue = new Map(
+      activeMeetings.map((m) => [
+        String(m.venue),
+        {
+          meetingName: m.meeting_name || 'Active Meeting',
+          hostName: m.meeting_host_name || ''
+        }
+      ])
+    );
+
+    const enrichedVenues = venues.map((venue) => {
+      const activeInfo = activeByVenue.get(String(venue._id));
+      return {
+        ...venue,
+        isActiveMeeting: Boolean(activeInfo),
+        activeMeetingName: activeInfo?.meetingName || '',
+        activeMeetingHost: activeInfo?.hostName || ''
+      };
+    });
+
+    res.status(200).send(enrichedVenues);
   } catch (err) {
     console.error(err);
     res.status(500).send({ message: 'Server error' });
@@ -18,10 +50,40 @@ router.get('/', authMiddleware, async (req, res) => {
 // Check venue availability - FIXED TO EXCLUDE CURRENT MEETING WHEN EDITING
 router.post('/check-availability', authMiddleware, async (req, res) => {
   try {
-    const { venueId, startTime, duration, excludeMeetingId } = req.body; // ADDED: excludeMeetingId
+    const { venueId, startTime, duration, excludeMeetingId } = req.body;
 
     if (!venueId || !startTime || !duration) {
       return res.status(400).send({ message: 'Venue, start time, and duration are required' });
+    }
+
+    const activeQuery = {
+      venue: venueId,
+      meetingMode: 'offline',
+      meetingStarted: true,
+      meetingEnded: { $ne: true },
+      status: 'approved'
+    };
+    if (excludeMeetingId) {
+      activeQuery._id = { $ne: excludeMeetingId };
+    }
+
+    const activeMeeting = await ScheduledMeeting.findOne(activeQuery)
+      .select('meeting_name meeting_host_name meeting_datetime meeting_end_datetime');
+
+    if (activeMeeting) {
+      return res.status(200).send({
+        available: false,
+        isActiveMeeting: true,
+        activeMeetingName: activeMeeting.meeting_name,
+        conflicts: [
+          {
+            meeting_name: activeMeeting.meeting_name,
+            meeting_datetime: activeMeeting.meeting_datetime,
+            meeting_end_datetime: activeMeeting.meeting_end_datetime,
+            host: activeMeeting.meeting_host_name || 'Host'
+          }
+        ]
+      });
     }
 
     const startDate = new Date(startTime);
@@ -53,23 +115,23 @@ router.post('/check-availability', authMiddleware, async (req, res) => {
       query._id = { $ne: excludeMeetingId };
     }
 
-    // Find conflicting meetings
     const conflicts = await ScheduledMeeting.find(query)
       .populate('createdBy', 'firstName lastName');
 
     if (conflicts.length > 0) {
       return res.status(200).send({
         available: false,
-        conflicts: conflicts.map(m => ({
+        isActiveMeeting: false,
+        conflicts: conflicts.map((m) => ({
           meeting_name: m.meeting_name,
           meeting_datetime: m.meeting_datetime,
           meeting_end_datetime: m.meeting_end_datetime,
-          host: `${m.createdBy.firstName} ${m.createdBy.lastName}`
+          host: `${m.createdBy?.firstName || ''} ${m.createdBy?.lastName || ''}`.trim()
         }))
       });
     }
 
-    res.status(200).send({ available: true });
+    res.status(200).send({ available: true, isActiveMeeting: false });
   } catch (err) {
     console.error(err);
     res.status(500).send({ message: 'Server error' });
@@ -88,32 +150,43 @@ router.post('/available', authMiddleware, async (req, res) => {
     const startDate = new Date(startTime);
     const endDate = new Date(startDate.getTime() + duration * 60000);
 
-    // Get all active venues
-    const allVenues = await Venue.find({ isActive: true });
+    const [allVenues, bookedVenues, activeMeetings] = await Promise.all([
+      Venue.find({ isActive: true }).lean(),
+      ScheduledMeeting.distinct('venue', {
+        status: { $in: ['pending_approval', 'approved'] },
+        $or: [
+          { meeting_datetime: { $gte: startDate, $lt: endDate } },
+          { meeting_end_datetime: { $gt: startDate, $lte: endDate } },
+          { meeting_datetime: { $lte: startDate }, meeting_end_datetime: { $gte: endDate } }
+        ]
+      }),
+      ScheduledMeeting.find({
+        meetingMode: 'offline',
+        meetingStarted: true,
+        meetingEnded: { $ne: true },
+        status: 'approved',
+        venue: { $ne: null }
+      })
+        .select('venue meeting_name')
+        .lean()
+    ]);
 
-    // Find venues with conflicting meetings
-    const bookedVenues = await ScheduledMeeting.distinct('venue', {
-      status: { $in: ['pending_approval', 'approved'] },
-      $or: [
-        {
-          meeting_datetime: { $gte: startDate, $lt: endDate }
-        },
-        {
-          meeting_end_datetime: { $gt: startDate, $lte: endDate }
-        },
-        {
-          meeting_datetime: { $lte: startDate },
-          meeting_end_datetime: { $gte: endDate }
-        }
-      ]
+    const bookedVenueIds = new Set(bookedVenues.filter(Boolean).map((v) => String(v)));
+    const activeByVenue = new Map(
+      activeMeetings.map((m) => [String(m.venue), m.meeting_name || 'Active Meeting'])
+    );
+
+    const availableVenues = allVenues.map((venue) => {
+      const id = String(venue._id);
+      const activeMeetingName = activeByVenue.get(id) || '';
+      const isActiveMeeting = Boolean(activeMeetingName);
+      return {
+        ...venue,
+        isActiveMeeting,
+        activeMeetingName,
+        isAvailable: !bookedVenueIds.has(id) && !isActiveMeeting
+      };
     });
-
-    const bookedVenueIds = bookedVenues.map(v => v.toString());
-
-    const availableVenues = allVenues.map(venue => ({
-      ...venue.toObject(),
-      isAvailable: !bookedVenueIds.includes(venue._id.toString())
-    }));
 
     res.status(200).send(availableVenues);
   } catch (err) {

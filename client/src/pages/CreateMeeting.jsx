@@ -472,6 +472,23 @@ export default function CreateMeeting() {
     }));
   };
 
+  const selectedVenueDoc = useMemo(
+    () => venues.find((v) => v._id === formData.venue) || null,
+    [venues, formData.venue]
+  );
+
+  const selectedParticipantsCount =
+    formData.selectedUsers.length + formData.selectedDepartments.length;
+
+  const exceedsVenueCapacity = Boolean(
+    isOffline &&
+      selectedVenueDoc &&
+      Number(selectedVenueDoc.capacity) > 0 &&
+      selectedParticipantsCount > Number(selectedVenueDoc.capacity)
+  );
+
+  const isSelectedVenueActive = Boolean(isOffline && selectedVenueDoc?.isActiveMeeting);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -491,6 +508,22 @@ export default function CreateMeeting() {
 
     if (isOffline && !formData.venue) {
       setError('Please choose a venue for the offline meeting');
+      setSaving(false);
+      return;
+    }
+
+    if (isSelectedVenueActive) {
+      setError(
+        `Venue "${selectedVenueDoc?.name || 'Selected venue'}" currently has an active meeting in progress. Please choose another venue.`
+      );
+      setSaving(false);
+      return;
+    }
+
+    if (exceedsVenueCapacity) {
+      setError(
+        `Venue "${selectedVenueDoc?.name || 'Selected venue'}" has a capacity of ${selectedVenueDoc?.capacity}, which is less than the ${selectedParticipantsCount} participant(s) selected.`
+      );
       setSaving(false);
       return;
     }
@@ -597,9 +630,6 @@ export default function CreateMeeting() {
 
   const agendaExceedsDuration =
     Number(formData.meeting_duration) > 0 && totalAgendaMinutes > Number(formData.meeting_duration);
-
-  const selectedParticipantsCount =
-    formData.selectedUsers.length + formData.selectedDepartments.length;
 
   const departmentMap = useMemo(() => {
     const map = new Map();
@@ -981,14 +1011,53 @@ export default function CreateMeeting() {
                       >
                         <MenuItem value="" disabled>Choose a venue</MenuItem>
                         {venues.map((v) => (
-                          <MenuItem key={v._id} value={v._id}>
-                            {v.name} ({v.code}) • Cap {v.capacity}
+                          <MenuItem
+                            key={v._id}
+                            value={v._id}
+                            disabled={Boolean(v.isActiveMeeting)}
+                            sx={{ display: 'flex', justifyContent: 'space-between', gap: 1 }}
+                          >
+                            <span>
+                              {v.name} ({v.code}) • Cap {v.capacity}
+                            </span>
+                            {v.isActiveMeeting && (
+                              <Chip
+                                size="small"
+                                color="error"
+                                variant="outlined"
+                                label="Active Meeting"
+                                sx={{ height: 20, fontSize: '0.65rem' }}
+                              />
+                            )}
                           </MenuItem>
                         ))}
                       </Select>
                     </FormControl>
 
-                    {venueAvailability && !checkingVenue && (
+                    {isSelectedVenueActive && (
+                      <Alert
+                        severity="error"
+                        icon={<ErrorOutline sx={{ fontSize: 18 }} />}
+                        sx={{ mt: 1.25, borderRadius: 1.5, py: 0.4, fontSize: '0.8rem' }}
+                      >
+                        Venue <strong>{selectedVenueDoc.name}</strong> currently has an active meeting in progress
+                        {selectedVenueDoc.activeMeetingName ? ` ("${selectedVenueDoc.activeMeetingName}")` : ''}. Please choose another venue.
+                      </Alert>
+                    )}
+
+                    {exceedsVenueCapacity && (
+                      <Alert
+                        severity="error"
+                        icon={<ErrorOutline sx={{ fontSize: 18 }} />}
+                        sx={{ mt: 1.25, borderRadius: 1.5, py: 0.4, fontSize: '0.8rem' }}
+                      >
+                        Venue <strong>{selectedVenueDoc.name}</strong> has a capacity of{' '}
+                        <strong>{selectedVenueDoc.capacity}</strong>, which is less than the{' '}
+                        <strong>{selectedParticipantsCount}</strong> participant(s) selected. Please choose a larger venue or reduce participants.
+                      </Alert>
+                    )}
+
+                    {!isSelectedVenueActive && venueAvailability && !checkingVenue && (
                       <Alert
                         severity={venueAvailability.available ? 'success' : 'error'}
                         icon={venueAvailability.available ? <CheckCircle sx={{ fontSize: 18 }} /> : <ErrorOutline sx={{ fontSize: 18 }} />}
@@ -1202,7 +1271,13 @@ export default function CreateMeeting() {
                 type="submit"
                 variant="contained"
                 size="small"
-                disabled={saving || (isOffline && venueAvailability && !venueAvailability.available)}
+                disabled={
+                  saving ||
+                  (isOffline &&
+                    (isSelectedVenueActive ||
+                      exceedsVenueCapacity ||
+                      (venueAvailability && !venueAvailability.available)))
+                }
               >
                 {saving ? 'Saving...' : isEditMode ? 'Update Meeting' : 'Schedule Meeting'}
               </Button>

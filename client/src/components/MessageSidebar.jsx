@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { jwtDecode } from 'jwt-decode';
+import { alpha } from '@mui/material/styles';
 import axios from '../config/axios';
 import {
   Box,
@@ -90,6 +91,11 @@ export default function MessageSidebar({
   const [creatingGroup, setCreatingGroup] = useState(false);
 
   const showUserList = activeTab === 1 || searchQuery.trim().length > 0;
+
+  const totalUnreadChats = useMemo(
+    () => conversations.filter((c) => Number(c?.unreadCount || 0) > 0).length,
+    [conversations]
+  );
 
   const activeCallsByConversation = useMemo(() => {
     const map = new Map();
@@ -279,10 +285,25 @@ export default function MessageSidebar({
           gap: 0.75
         }}
       >
-        <Stack direction="row" spacing={0.25} alignItems="center" sx={{ minWidth: 0 }}>
+        <Stack direction="row" spacing={0.5} alignItems="center" sx={{ minWidth: 0 }}>
           <Typography variant="h6" fontWeight={700} noWrap>
             Messages
           </Typography>
+          {totalUnreadChats > 0 && (
+            <Chip
+              label={`${totalUnreadChats} unread`}
+              size="small"
+              color="primary"
+              sx={{
+                height: 20,
+                fontSize: '0.68rem',
+                fontWeight: 700,
+                bgcolor: (theme) =>
+                  theme.palette.mode === 'dark' ? 'primary.dark' : '#1e3a8a',
+                color: '#fff'
+              }}
+            />
+          )}
           {onRefreshConversations && (
             <Tooltip title="Refresh chats">
               <IconButton size="small" onClick={onRefreshConversations}>
@@ -554,10 +575,14 @@ export default function MessageSidebar({
                     : conv.isGroup
                       ? `${conv.participants?.length || 0} members`
                       : other?.email || '';
+                const unreadCount = Number(conv.unreadCount || 0);
+                const hasUnread = !isSelf && unreadCount > 0;
                 const isSelected = selectedConversation?._id === conv._id;
                 const liveCall = activeCallsByConversation.get(String(conv._id)) || null;
                 const isUserInLiveCall =
                   Boolean(liveCall && activeCallId && String(activeCallId) === String(liveCall._id));
+
+                const rightPadding = liveCall && onJoinCall ? 9 : hasUnread ? 6.5 : 1.5;
 
                 return (
                   <ListItem
@@ -566,25 +591,68 @@ export default function MessageSidebar({
                     sx={{ mb: 0.5 }}
                     secondaryAction={
                       liveCall && onJoinCall ? (
-                        <Button
-                          size="small"
-                          variant="contained"
-                          color={isUserInLiveCall ? 'info' : 'success'}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onJoinCall(liveCall);
-                          }}
+                        <Stack direction="row" spacing={0.5} alignItems="center">
+                          {hasUnread && (
+                            <Box
+                              component="span"
+                              sx={{
+                                minWidth: 20,
+                                height: 20,
+                                px: 0.65,
+                                borderRadius: 999,
+                                bgcolor: (theme) =>
+                                  theme.palette.mode === 'dark' ? 'primary.main' : '#1e3a8a',
+                                color: '#fff',
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center'
+                              }}
+                            >
+                              {unreadCount > 99 ? '99+' : unreadCount}
+                            </Box>
+                          )}
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color={isUserInLiveCall ? 'info' : 'success'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onJoinCall(liveCall);
+                            }}
+                            sx={{
+                              px: 1.1,
+                              py: 0.3,
+                              minWidth: 'auto',
+                              fontSize: '0.7rem',
+                              lineHeight: 1.25,
+                              borderRadius: 4
+                            }}
+                          >
+                            {isUserInLiveCall ? 'Return' : 'Join'}
+                          </Button>
+                        </Stack>
+                      ) : hasUnread ? (
+                        <Box
+                          component="span"
                           sx={{
-                            px: 1.1,
-                            py: 0.3,
-                            minWidth: 'auto',
+                            minWidth: 22,
+                            height: 22,
+                            px: 0.7,
+                            borderRadius: 999,
+                            bgcolor: (theme) =>
+                              theme.palette.mode === 'dark' ? 'primary.main' : '#1e3a8a',
+                            color: '#fff',
                             fontSize: '0.7rem',
-                            lineHeight: 1.25,
-                            borderRadius: 4
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center'
                           }}
                         >
-                          {isUserInLiveCall ? 'Return' : 'Join'}
-                        </Button>
+                          {unreadCount > 99 ? '99+' : unreadCount}
+                        </Box>
                       ) : null
                     }
                   >
@@ -593,7 +661,21 @@ export default function MessageSidebar({
                       onClick={() => onSelectConversation(conv)}
                       sx={{
                         borderRadius: 1.5,
-                        pr: liveCall && onJoinCall ? 9 : 1.5
+                        pr: rightPadding,
+                        bgcolor: (theme) =>
+                          hasUnread
+                            ? alpha(
+                                theme.palette.primary.main,
+                                theme.palette.mode === 'dark' ? 0.16 : 0.07
+                              )
+                            : 'transparent',
+                        '&.Mui-selected': {
+                          bgcolor: (theme) =>
+                            alpha(
+                              theme.palette.primary.main,
+                              theme.palette.mode === 'dark' ? 0.24 : 0.13
+                            )
+                        }
                       }}
                     >
                       <ListItemAvatar>
@@ -603,7 +685,9 @@ export default function MessageSidebar({
                               ? 'info.main'
                               : conv.isGroup
                                 ? 'secondary.main'
-                                : 'primary.main'
+                                : hasUnread
+                                  ? '#1e3a8a'
+                                  : 'primary.main'
                           }}
                         >
                           {conv.isGroup ? <Group /> : baseName.charAt(0).toUpperCase()}
@@ -614,7 +698,19 @@ export default function MessageSidebar({
                         secondaryTypographyProps={{ component: 'div' }}
                         primary={
                           <Stack direction="row" spacing={0.6} alignItems="center">
-                            <Typography variant="subtitle2" fontWeight={600} noWrap>
+                            <Typography
+                              variant="subtitle2"
+                              noWrap
+                              sx={{
+                                fontWeight: hasUnread ? 800 : 600,
+                                color: (theme) =>
+                                  hasUnread
+                                    ? theme.palette.mode === 'dark'
+                                      ? '#93c5fd'
+                                      : '#1e3a8a'
+                                    : 'text.primary'
+                              }}
+                            >
                               {title}
                             </Typography>
                             {isSelf && (
@@ -647,7 +743,20 @@ export default function MessageSidebar({
                           </Stack>
                         }
                         secondary={
-                          <Typography variant="caption" color="text.secondary" noWrap display="block">
+                          <Typography
+                            variant="caption"
+                            noWrap
+                            display="block"
+                            sx={{
+                              fontWeight: hasUnread ? 700 : 400,
+                              color: (theme) =>
+                                hasUnread
+                                  ? theme.palette.mode === 'dark'
+                                    ? '#bfdbfe'
+                                    : '#1e40af'
+                                  : 'text.secondary'
+                            }}
+                          >
                             {subtitle}
                           </Typography>
                         }
@@ -677,12 +786,12 @@ export default function MessageSidebar({
             placeholder="Group Name *"
             value={groupName}
             onChange={(e) => setGroupName(e.target.value)}
-            sx={{ 
+            sx={{
               mb: 2,
               '& input::placeholder': { fontSize: '11px !important' },
               '& input::-webkit-input-placeholder': { fontSize: '11px !important' },
               '& .MuiOutlinedInput-input::placeholder': { fontSize: '11px !important' }
-             }}
+            }}
           />
 
           <TextField

@@ -14,7 +14,7 @@ const axiosInstance = axios.create({
 // Helper: Check if JWT token is expired
 const isTokenExpired = (token) => {
   if (!token) return true;
-  
+
   try {
     const payload = JSON.parse(atob(token.split('.')[1]));
     const now = Math.floor(Date.now() / 1000);
@@ -39,13 +39,13 @@ const handleLogout = () => {
 axiosInstance.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
-    
+
     // Skip auth check for login endpoint
     if (config.url?.includes('/auth')) {
       console.log('[AXIOS] Login request - skipping auth check');
       return config;
     }
-    
+
     // No token found
     if (!token) {
       console.log('[AXIOS] No token found - redirecting to login');
@@ -62,8 +62,18 @@ axiosInstance.interceptors.request.use(
 
     // Add token to request headers
     config.headers.Authorization = `Bearer ${token}`;
+
+    // Bust browser/proxy cache on message polling GETs without extra CORS headers
+    if (
+      config.method?.toLowerCase() === 'get' &&
+      (config.url?.includes('/messages/unread-count') ||
+        config.url?.includes('/messages/conversations'))
+    ) {
+      config.params = { ...(config.params || {}), _t: Date.now() };
+    }
+
     console.log(`[AXIOS] ✓ ${config.method.toUpperCase()} ${config.url}`);
-    
+
     return config;
   },
   (error) => {
@@ -93,19 +103,19 @@ axiosInstance.interceptors.response.use(
           console.error(`[AXIOS] 401 Unauthorized - ${url}`);
           handleLogout();
           return Promise.reject(new Error('Session expired. Please login again.'));
-        
+
         case 403:
           console.error(`[AXIOS] 403 Forbidden - ${url}`);
           return Promise.reject(new Error(data.message || 'Access denied'));
-        
+
         case 404:
           console.error(`[AXIOS] 404 Not Found - ${url}`);
           return Promise.reject(new Error(data.message || 'Resource not found'));
-        
+
         case 500:
           console.error(`[AXIOS] 500 Server Error - ${url}:`, data.message);
           return Promise.reject(new Error(data.message || 'Internal server error'));
-        
+
         default:
           console.error(`[AXIOS] ${status} Error - ${url}:`, data.message);
           return Promise.reject(new Error(data.message || `Error ${status} occurred`));
@@ -115,7 +125,9 @@ axiosInstance.interceptors.response.use(
     // Network error (no response from server)
     if (error.request) {
       console.error('[AXIOS] Network error - No response from server');
-      return Promise.reject(new Error('Unable to connect to server. Please check your internet connection.'));
+      return Promise.reject(
+        new Error('Unable to connect to server. Please check your internet connection.')
+      );
     }
 
     // Other errors

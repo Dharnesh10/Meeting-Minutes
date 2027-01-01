@@ -483,6 +483,7 @@ router.get('/conversations', authMiddleware, async (req, res) => {
       };
     });
 
+    res.set('Cache-Control', 'no-store');
     return res.status(200).send(withUnread);
   } catch (err) {
     console.error('Fetch conversations error:', err);

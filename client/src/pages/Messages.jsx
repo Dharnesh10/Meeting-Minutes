@@ -489,6 +489,9 @@ export default function Messages() {
   const [groupActionError, setGroupActionError] = useState('');
 
   const messagesCacheRef = useRef(new Map());
+  const messageFetchSeqRef = useRef(0);
+  const inFlightMsgFetchRef = useRef(false);
+  const inFlightConvFetchRef = useRef(false);
   const messagesEndRef = useRef(null);
   const selectedConvIdRef = useRef(null);
   const replyingToRef = useRef(null);
@@ -579,6 +582,8 @@ export default function Messages() {
   }, [selectedConversation?._id, cancelActiveRecording, clearVoiceDraft]);
 
   const fetchConversations = useCallback(async () => {
+    if (inFlightConvFetchRef.current) return;
+    inFlightConvFetchRef.current = true;
     try {
       const res = await axios.get('/messages/conversations');
       const list = Array.isArray(res.data) ? res.data : [];
@@ -587,12 +592,26 @@ export default function Messages() {
       setSelectedConversation((prev) => {
         if (!prev) return null;
         const updated = list.find((c) => c._id === prev._id);
-        return updated || null;
+        if (!updated) return null;
+        const prevUnread = Number(prev.unreadCount || 0);
+        const updatedUnread = Number(updated.unreadCount || 0);
+        const prevLastId = String(prev.lastMessage?._id || prev.lastMessage || '');
+        const nextLastId = String(updated.lastMessage?._id || updated.lastMessage || '');
+        if (
+          prevUnread === updatedUnread &&
+          prevLastId === nextLastId &&
+          prev.updatedAt === updated.updatedAt &&
+          (prev.participants?.length || 0) === (updated.participants?.length || 0)
+        ) {
+          return prev;
+        }
+        return updated;
       });
     } catch (err) {
       console.error('[Messages] Fetch conversations error:', err);
       setPageError(err.message || 'Failed to load conversations');
     } finally {
+      inFlightConvFetchRef.current = false;
       setLoadingConversations(false);
     }
   }, []);
@@ -601,11 +620,19 @@ export default function Messages() {
     if (!convId) return;
     const convKey = String(convId);
     const hasCache = messagesCacheRef.current.has(convKey);
-    if (showLoader && !hasCache) setLoadingMessages(true);
+
+    if (showLoader && !hasCache) {
+      setLoadingMessages(true);
+    }
+    if (!showLoader && inFlightMsgFetchRef.current) return;
+
+    const seq = ++messageFetchSeqRef.current;
+    inFlightMsgFetchRef.current = true;
 
     try {
       const res = await axios.get(`/messages/conversations/${convId}/messages`);
-      if (selectedConvIdRef.current !== convId) return;
+      if (seq !== messageFetchSeqRef.current || selectedConvIdRef.current !== convId) return;
+
       const serverList = Array.isArray(res.data) ? res.data : [];
       messagesCacheRef.current.set(convKey, serverList);
 
@@ -613,6 +640,7 @@ export default function Messages() {
         const pending = prev.filter((m) => m._optimistic);
         if (!pending.length) return serverList;
 
+        const serverIds = new Set(serverList.map((m) => String(m._id)));
         const serverKeys = new Set(
           serverList.map(
             (m) => `${String(m.sender?._id || m.sender || '')}:${m.text || ''}`
@@ -621,6 +649,7 @@ export default function Messages() {
         const stillPending = pending.filter(
           (p) =>
             !p._failed &&
+            !serverIds.has(String(p._id)) &&
             !serverKeys.has(
               `${String(p.sender?._id || p.sender || '')}:${p.text || ''}`
             )
@@ -630,11 +659,12 @@ export default function Messages() {
       window.dispatchEvent(new Event('messages:unread-updated'));
     } catch (err) {
       console.error('[Messages] Fetch messages error:', err);
-      if (selectedConvIdRef.current === convId && !hasCache) {
+      if (seq === messageFetchSeqRef.current && selectedConvIdRef.current === convId && !hasCache) {
         setPageError(err.message || 'Failed to load messages');
       }
     } finally {
-      if (showLoader && selectedConvIdRef.current === convId) {
+      inFlightMsgFetchRef.current = false;
+      if (showLoader && seq === messageFetchSeqRef.current && selectedConvIdRef.current === convId) {
         setLoadingMessages(false);
       }
     }
@@ -642,17 +672,17 @@ export default function Messages() {
 
   useEffect(() => {
     fetchConversations();
-    const interval = setInterval(fetchConversations, 2500);
+    const interval = setInterval(fetchConversations, 5000);
     return () => clearInterval(interval);
   }, [fetchConversations]);
 
   useEffect(() => {
-    if (!selectedConversation?._id) return;
-    shouldScrollBottomRef.current = true;
-    fetchMessages(selectedConversation._id, true);
+    const convId = selectedConversation?._id;
+    if (!convId) return;
+    fetchMessages(convId, false);
     const interval = setInterval(() => {
-      fetchMessages(selectedConversation._id, false);
-    }, 1500);
+      fetchMessages(convId, false);
+    }, 2500);
     return () => clearInterval(interval);
   }, [selectedConversation?._id, fetchMessages]);
 
@@ -716,6 +746,8 @@ export default function Messages() {
   const handleSelectConversation = async (conv) => {
     if (!conv?._id) return;
     const convKey = String(conv._id);
+    const isSameConv = String(selectedConversation?._id || '') === convKey;
+
     setPageError('');
     cancelActiveRecording();
     clearVoiceDraft();
@@ -734,12 +766,19 @@ export default function Messages() {
       setLoadingMessages(false);
       prevMessageCountRef.current = cached.length;
       prevLastMsgIdRef.current = cached.length ? cached[cached.length - 1]._id : null;
-    } else if (selectedConversation?._id !== conv._id) {
+    } else if (!isSameConv) {
       setMessages([]);
+      setLoadingMessages(true);
       prevMessageCountRef.current = 0;
       prevLastMsgIdRef.current = null;
     }
+
+    selectedConvIdRef.current = conv._id;
     setSelectedConversation(conv);
+
+    if (!cached) {
+      fetchMessages(conv._id, true);
+    }
 
     if (Number(conv.unreadCount) > 0) {
       setConversations((prev) =>
@@ -1191,13 +1230,15 @@ export default function Messages() {
       createdAt: new Date().toISOString()
     };
 
+    // Bump sequence so any in-flight GET doesn't race with this send
+    messageFetchSeqRef.current += 1;
+
     setPageError('');
     setNewMessage('');
     setReplyingTo(null);
     shouldScrollBottomRef.current = true;
     setMessages((prev) => [...prev, optimisticMsg]);
 
-    // Optimistically bump lastMessage preview in the sidebar immediately
     setConversations((prev) =>
       prev.map((c) =>
         c._id === convId
@@ -1225,11 +1266,20 @@ export default function Messages() {
       const saved = res.data;
 
       setMessages((prev) => {
-        const withoutTemp = prev.filter((m) => m._id !== tempId);
-        const next = withoutTemp.some((m) => m._id === saved._id)
-          ? withoutTemp
-          : [...withoutTemp, saved];
-        messagesCacheRef.current.set(String(convId), next);
+        const idx = prev.findIndex((m) => m._id === tempId);
+        let next;
+        if (idx >= 0) {
+          next = [...prev];
+          next[idx] = saved;
+        } else if (prev.some((m) => m._id === saved._id)) {
+          next = prev;
+        } else {
+          next = [...prev, saved];
+        }
+        messagesCacheRef.current.set(
+          String(convId),
+          next.filter((m) => !m._optimistic)
+        );
         return next;
       });
       fetchConversations();
@@ -1698,7 +1748,7 @@ export default function Messages() {
                 gap: 1.25
               }}
             >
-              {loadingMessages ? (
+              {loadingMessages && messages.length === 0 ? (
                 <Box sx={{ m: 'auto' }}>
                   <CircularProgress size={24} />
                 </Box>
@@ -1787,8 +1837,7 @@ export default function Messages() {
                               : isMine
                                 ? 'primary.main'
                                 : 'action.hover',
-                            color: isMine || msg._failed ? 'white' : 'text.primary',
-                            opacity: msg._optimistic && !msg._failed ? 0.82 : 1
+                            color: isMine || msg._failed ? 'white' : 'text.primary'
                           }}
                         >
                           {msg.replyTo && (

@@ -153,7 +153,10 @@ export default function Sidebar({ open, setOpen }) {
       });
       if (res.ok) {
         const data = await res.json();
-        setTotalUnread(data.totalUnread || 0);
+        const count = Number(
+          data?.totalUnread ?? data?.unreadCount ?? data?.count ?? 0
+        );
+        setTotalUnread(Number.isFinite(count) ? count : 0);
       }
     } catch (err) {
       console.error(err);
@@ -597,10 +600,11 @@ export default function Sidebar({ open, setOpen }) {
                     sx={{
                       minWidth: isExpanded ? 30 : 0,
                       color: 'inherit',
-                      justifyContent: 'center'
+                      justifyContent: 'center',
+                      overflow: 'visible'
                     }}
                   >
-                    {badgeValue > 0 ? (
+                    {!isExpanded && badgeValue > 0 ? (
                       <Badge
                         badgeContent={badgeValue}
                         color="error"
@@ -621,14 +625,38 @@ export default function Sidebar({ open, setOpen }) {
                     )}
                   </ListItemIcon>
                   {isExpanded && (
-                    <ListItemText
-                      primary={item.text}
-                      primaryTypographyProps={{
-                        fontSize: '0.83rem',
-                        fontWeight: itemActive ? 600 : 500,
-                        noWrap: true
-                      }}
-                    />
+                    <>
+                      <ListItemText
+                        primary={item.text}
+                        primaryTypographyProps={{
+                          fontSize: '0.83rem',
+                          fontWeight: itemActive ? 600 : 500,
+                          noWrap: true
+                        }}
+                      />
+                      {badgeValue > 0 && (
+                        <Box
+                          component="span"
+                          sx={{
+                            ml: 'auto',
+                            px: 0.7,
+                            minWidth: 20,
+                            height: 20,
+                            borderRadius: 999,
+                            bgcolor: 'error.main',
+                            color: '#fff',
+                            fontSize: '0.7rem',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0
+                          }}
+                        >
+                          {badgeValue > 99 ? '99+' : badgeValue}
+                        </Box>
+                      )}
+                    </>
                   )}
                 </NavItemButton>
               </Tooltip>

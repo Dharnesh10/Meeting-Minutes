@@ -1,5 +1,5 @@
 // client/src/pages/Messages.jsx
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { jwtDecode } from 'jwt-decode';
 import axios from '../config/axios';
 import API_CONFIG from '../config/api';
@@ -62,6 +62,32 @@ import EmojiPickerPopover from '../components/EmojiPickerPopover';
 import { useCall } from '../context/CallContext';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+function getSeenInfo(msg, currentUserId, isGroup, isSelf) {
+  if (isSelf || msg?._optimistic || !Array.isArray(msg?.readBy)) return null;
+
+  const readers = msg.readBy.filter((entry) => {
+    const rid = String(entry?._id || entry || '');
+    return rid && rid !== String(currentUserId);
+  });
+
+  if (readers.length === 0) return null;
+
+  if (!isGroup) {
+    return 'Seen';
+  }
+
+  const names = readers
+    .map((r) => (typeof r === 'object' ? `${r.firstName || ''}`.trim() : ''))
+    .filter(Boolean);
+
+  if (names.length === 0) {
+    return readers.length === 1 ? 'Seen' : `Seen by ${readers.length}`;
+  }
+  if (names.length === 1) return `Seen by ${names[0]}`;
+  if (names.length === 2) return `Seen by ${names[0]}, ${names[1]}`;
+  return `Seen by ${names[0]}, ${names[1]} +${names.length - 2}`;
+}
 
 function getCurrentUserId() {
   const stored = localStorage.getItem('userId');
@@ -1447,6 +1473,23 @@ export default function Messages() {
     selectedConversation?.isGroup &&
     String(selectedConversation.admin?._id || selectedConversation.admin || '') === currentUserId;
 
+  const lastSeenMyMsgId = useMemo(() => {
+    if (isSelfConversation) return null;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      const isMineMsg = String(m.sender?._id || m.sender) === currentUserId;
+      if (!isMineMsg || m._optimistic || m.isDeleted) continue;
+      const seenLabel = getSeenInfo(
+        m,
+        currentUserId,
+        selectedConversation?.isGroup,
+        isSelfConversation
+      );
+      if (seenLabel) return m._id;
+    }
+    return null;
+  }, [messages, currentUserId, isSelfConversation, selectedConversation?.isGroup]);
+
   const latestActiveCallMsg = [...messages]
     .reverse()
     .find(
@@ -1781,6 +1824,10 @@ export default function Messages() {
                   const isActionOpen = actionMenu.message?._id === msg._id;
                   const isReactOpen = reactionPicker.messageId === msg._id;
                   const showQuickActions = isHovered || isActionOpen || isReactOpen;
+                  const isLastSeenMyMsg = isMine && msg._id === lastSeenMyMsgId;
+                  const seenLabel = isLastSeenMyMsg
+                    ? getSeenInfo(msg, currentUserId, selectedConversation?.isGroup, isSelfConversation)
+                    : null;
 
                   return (
                     <Box
@@ -2142,6 +2189,23 @@ export default function Messages() {
                             </Tooltip>
                           ))}
                         </Stack>
+                      )}
+
+                      {seenLabel && (
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            mt: 0.25,
+                            mr: 0.75,
+                            fontSize: '0.68rem',
+                            fontWeight: 500,
+                            color: 'text.secondary',
+                            alignSelf: 'flex-end',
+                            lineHeight: 1.2
+                          }}
+                        >
+                          {seenLabel}
+                        </Typography>
                       )}
                     </Box>
                   );

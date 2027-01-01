@@ -716,7 +716,9 @@ router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
 
     const messages = await Message.find({ conversation: req.params.id })
       .populate('sender', 'firstName lastName email facultyId')
-      .sort({ createdAt: 1 });
+      .populate('readBy', 'firstName lastName')
+      .sort({ createdAt: 1 })
+      .lean();
 
     const enrichedMessages = await enrichMessages(messages);
     return res.status(200).send(enrichedMessages);

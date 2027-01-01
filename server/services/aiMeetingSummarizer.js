@@ -79,7 +79,7 @@ async function summarizeWithGemini({ label, meetingTitle, participants = [], ent
     return buildFallbackSummary(label, cleanedLines);
   }
 
-  const model = process.env.GEMINI_SUMMARY_MODEL || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   const participantNames = participants
     .map((p) =>
       typeof p === 'string'

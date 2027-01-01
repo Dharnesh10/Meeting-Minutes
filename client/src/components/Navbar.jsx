@@ -56,7 +56,7 @@ const DRAWER_WIDTH = 260;
 const MINI_DRAWER_WIDTH = 68;
 
 const PRESENCE_OPTIONS = [
-  { key: 'available', label: 'Available', color: '#4caf50' },
+  { key: 'available', label: 'Available', color: '#107C10' },
   { key: 'busy', label: 'Busy', color: '#d32f2f' },
   { key: 'dnd', label: 'Do not disturb', color: '#c62828' },
   { key: 'brb', label: 'Be right back', color: '#f59e0b' },

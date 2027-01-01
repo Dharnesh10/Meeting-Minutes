@@ -102,7 +102,7 @@ taskSchema.methods.getStatusBadge = function() {
   const latestSubmission = this.latestSubmission;
   
   if (this.status === 'completed' || (latestSubmission && latestSubmission.status === 'approved')) {
-    return { label: 'C', color: '#4caf50', text: 'Completed' };
+    return { label: 'C', color: '#107C10', text: 'Completed' };
   }
   
   if (this.status === 'rejected' || (latestSubmission && latestSubmission.status === 'rejected')) {

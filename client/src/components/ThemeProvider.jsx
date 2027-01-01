@@ -92,7 +92,7 @@ export default function ThemeProvider({ children }) {
         text: paletteSet.text,
         divider: dividerColor,
         success: {
-          main: '#4caf50',
+          main: '#107C10',
           light: '#81c784',
           dark: '#388e3c'
         },

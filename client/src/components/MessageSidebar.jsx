@@ -44,7 +44,7 @@ import {
 } from '@mui/icons-material';
 
 const PRESENCE_META = {
-  available: { label: 'Available', color: '#4caf50' },
+  available: { label: 'Available', color: '#107C10' },
   busy: { label: 'Busy', color: '#d32f2f' },
   dnd: { label: 'Do not disturb', color: '#c62828' },
   brb: { label: 'Be right back', color: '#f59e0b' },

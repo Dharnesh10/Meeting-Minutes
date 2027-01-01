@@ -4,6 +4,14 @@ const { Venue } = require('../models/venue');
 const { ScheduledMeeting } = require('../models/scheduledMeeting');
 const { User } = require('../models/user');
 
+function parseIstDate(rawValue) {
+  const raw = String(rawValue || '').trim();
+  if (!raw) return new Date(NaN);
+  const hasOffset = /(?:Z|[+-]\d{2}:\d{2})$/i.test(raw);
+  const normalized = hasOffset ? raw : `${raw.replace(' ', 'T')}+05:30`;
+  return new Date(normalized);
+}
+
 // Get all active venues enriched with live active-meeting occupancy state
 router.get('/', authMiddleware, async (req, res) => {
   try {
@@ -86,7 +94,7 @@ router.post('/check-availability', authMiddleware, async (req, res) => {
       });
     }
 
-    const startDate = new Date(startTime);
+    const startDate = parseIstDate(startTime);
     const endDate = new Date(startDate.getTime() + duration * 60000);
 
     // Build query to find conflicting meetings
@@ -147,7 +155,7 @@ router.post('/available', authMiddleware, async (req, res) => {
       return res.status(400).send({ message: 'Start time and duration are required' });
     }
 
-    const startDate = new Date(startTime);
+    const startDate = parseIstDate(startTime);
     const endDate = new Date(startDate.getTime() + duration * 60000);
 
     const [allVenues, bookedVenues, activeMeetings] = await Promise.all([

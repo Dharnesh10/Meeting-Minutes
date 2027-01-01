@@ -396,32 +396,32 @@ export default function CreateMeeting() {
     }
   };
 
-  const checkVenueAvailability = async () => {
-    if (!formData.venue || !formData.meeting_date || !formData.meeting_time) return;
-    setCheckingVenue(true);
-    try {
-      const startTime = `${formData.meeting_date}T${formData.meeting_time}:00`;
-      const res = await fetch(`${API_CONFIG.baseURL}/venues/check-availability`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          venueId: formData.venue,
-          startTime,
-          duration: formData.meeting_duration,
-          excludeMeetingId: isEditMode ? id : null
-        })
-      });
-      const data = await res.json();
-      setVenueAvailability(data);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setCheckingVenue(false);
-    }
-  };
+ const checkVenueAvailability = async () => {
+  if (!formData.venue || !formData.meeting_date || !formData.meeting_time) return;
+  setCheckingVenue(true);
+  try {
+    const startTime = `${formData.meeting_date}T${formData.meeting_time}:00+05:30`;
+    const res = await fetch(`${API_CONFIG.baseURL}/venues/check-availability`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({
+        venueId: formData.venue,
+        startTime,
+        duration: formData.meeting_duration,
+        excludeMeetingId: isEditMode ? id : null
+      })
+    });
+    const data = await res.json();
+    setVenueAvailability(data);
+  } catch (err) {
+    console.error(err);
+  } finally {
+    setCheckingVenue(false);
+  }
+};
 
   const handleChange = (e) => {
     const { name, value } = e.target;

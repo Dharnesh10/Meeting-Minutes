@@ -1,3 +1,4 @@
+// server/routes/messages.js
 const router = require('express').Router();
 const mongoose = require('mongoose');
 const path = require('path');
@@ -11,15 +12,15 @@ const { CallSession } = require('../models/callSession');
 const { User } = require('../models/user');
 const { Department } = require('../models/department');
 
-const USER_SELECT = 'firstName lastName email facultyId role department';
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB (safely below MongoDB's 16 MB doc limit)
+const USER_SELECT =
+  'firstName lastName email facultyId role department position presence statusMessage inCall lastSeen personalEmail phone dob';
+const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_FILE_SIZE_BYTES }
 });
 
-// Only serve safe raster images inline; SVGs/HTML stay as forced downloads to prevent XSS
 const SAFE_INLINE_IMAGES = new Set([
   'image/jpeg',
   'image/jpg',
@@ -84,7 +85,10 @@ function populateConversation(query) {
     .populate({
       path: 'participants',
       select: USER_SELECT,
-      populate: { path: 'department', select: 'name code' }
+      populate: [
+        { path: 'department', select: 'name code fullName' },
+        { path: 'position', select: 'name code' }
+      ]
     })
     .populate('admin', 'firstName lastName email')
     .populate({
@@ -142,9 +146,7 @@ async function enrichMessages(messages) {
   const messageIds = plainMessages.map((m) => m._id);
 
   const [allAttachments, allMetas] = await Promise.all([
-    MessageAttachment.find({ message: { $in: messageIds } })
-      .select('-data')
-      .lean(),
+    MessageAttachment.find({ message: { $in: messageIds } }).select('-data').lean(),
     MessageMeta.find({ message: { $in: messageIds } })
       .populate('reactions.user', 'firstName lastName email')
       .lean()
@@ -276,10 +278,7 @@ async function deleteMessageAndCleanup(message, conversation) {
   await Promise.all([
     MessageAttachment.deleteMany({ message: msgId }),
     MessageMeta.deleteOne({ message: msgId }),
-    MessageMeta.updateMany(
-      { replyTo: msgId },
-      { $set: { replyTo: null, hadReply: true } }
-    )
+    MessageMeta.updateMany({ replyTo: msgId }, { $set: { replyTo: null, hadReply: true } })
   ]);
 
   await message.deleteOne();
@@ -297,18 +296,18 @@ async function deleteMessageAndCleanup(message, conversation) {
   return newLastMessageId;
 }
 
-// Helper: get conversation IDs where the user is a participant (excluding self-only chats)
 async function getUserConversationIds(userId) {
   if (!mongoose.isValidObjectId(userId)) return [];
   const userObjId = new mongoose.Types.ObjectId(userId);
   const convs = await Conversation.find({
     participants: userObjId,
     $expr: { $gt: [{ $size: '$participants' }, 1] }
-  }).select('_id').lean();
+  })
+    .select('_id')
+    .lean();
   return convs.map((c) => c._id);
 }
 
-// 1. Get total unread message count across ALL chats (for Sidebar red badge)
 router.get('/unread-count', authMiddleware, async (req, res) => {
   try {
     res.set('Cache-Control', 'no-store');
@@ -336,7 +335,6 @@ router.get('/unread-count', authMiddleware, async (req, res) => {
   }
 });
 
-// 2. Mark all messages in a conversation as read when user opens the chat
 router.put('/:conversationId/read', authMiddleware, async (req, res) => {
   try {
     const userId = getUserId(req);
@@ -361,17 +359,13 @@ router.put('/:conversationId/read', authMiddleware, async (req, res) => {
   }
 });
 
-// 1. Search or browse users (supports full name, email, facultyId, role, department)
 router.get('/users/search', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
     const rawQuery = typeof req.query.query === 'string' ? req.query.query.trim() : '';
     const includeSelf = req.query.includeSelf === 'true';
 
-    const filter = {
-      isActive: { $ne: false }
-    };
-
+    const filter = { isActive: { $ne: false } };
     if (!includeSelf && currentUserId) {
       filter._id = { $ne: currentUserId };
     }
@@ -382,7 +376,6 @@ router.get('/users/search', authMiddleware, async (req, res) => {
 
       for (const term of terms) {
         const regex = new RegExp(escapeRegex(term), 'i');
-
         const matchingDepartments = await Department.find({
           $or: [{ name: regex }, { code: regex }]
         }).select('_id');
@@ -395,21 +388,19 @@ router.get('/users/search', authMiddleware, async (req, res) => {
           { facultyId: regex },
           { role: regex }
         ];
-
         if (deptIds.length > 0) {
           orGroup.push({ department: { $in: deptIds } });
         }
-
         termConditions.push({ $or: orGroup });
       }
-
       if (termConditions.length > 0) {
         filter.$and = termConditions;
       }
     }
 
     const users = await User.find(filter)
-      .populate('department', 'name code')
+      .populate('department', 'name code fullName')
+      .populate('position', 'name code')
       .select(USER_SELECT)
       .sort({ firstName: 1, lastName: 1 })
       .limit(50);
@@ -421,7 +412,6 @@ router.get('/users/search', authMiddleware, async (req, res) => {
   }
 });
 
-// 2. Get all conversations for logged-in user (auto-creates & pins self chat at top)
 router.get('/conversations', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -431,7 +421,6 @@ router.get('/conversations', authMiddleware, async (req, res) => {
       Conversation.find({ participants: currentUserId })
     ).sort({ updatedAt: -1 });
 
-    // Guard against duplicate self-chats from concurrent calls (e.g., React StrictMode in dev)
     let seenSelf = false;
     const conversations = allConversations.filter((conv) => {
       const isSelf = !conv.isGroup && conv.participants?.length === 1;
@@ -491,7 +480,6 @@ router.get('/conversations', authMiddleware, async (req, res) => {
   }
 });
 
-// 3. Start or open a 1-on-1 direct chat (or self chat if targeting yourself)
 router.post('/conversations/direct', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -537,7 +525,6 @@ router.post('/conversations/direct', authMiddleware, async (req, res) => {
   }
 });
 
-// 4. Create a new group
 router.post('/conversations/group', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -572,7 +559,6 @@ router.post('/conversations/group', authMiddleware, async (req, res) => {
   }
 });
 
-// 5. Add member to group (admin only)
 router.put('/conversations/:id/add-member', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -617,7 +603,6 @@ router.put('/conversations/:id/add-member', authMiddleware, async (req, res) => 
   }
 });
 
-// 6. Remove member from group (admin removes anyone; non-admin can leave)
 router.put('/conversations/:id/remove-member', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -654,7 +639,6 @@ router.put('/conversations/:id/remove-member', authMiddleware, async (req, res) 
   }
 });
 
-// 7. Delete group (admin only; cannot delete direct or self chats)
 router.delete('/conversations/:id', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -686,7 +670,6 @@ router.delete('/conversations/:id', authMiddleware, async (req, res) => {
   }
 });
 
-// 8. Get messages for a conversation (enriched with attachments, replies, edits, reactions, callInfo)
 router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -704,7 +687,6 @@ router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
     }
 
     const userObjId = new mongoose.Types.ObjectId(currentUserId);
-    // Mark incoming messages in this conversation as read when loaded
     await Message.updateMany(
       {
         conversation: req.params.id,
@@ -728,7 +710,6 @@ router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
   }
 });
 
-// 9. Send a text message (supports optional replyTo)
 router.post('/conversations/:id/messages', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -783,7 +764,6 @@ router.post('/conversations/:id/messages', authMiddleware, async (req, res) => {
   }
 });
 
-// 10. Upload any file, image, or voice note (supports optional caption, replyTo, duration)
 router.post(
   '/conversations/:id/messages/attachment',
   authMiddleware,
@@ -867,7 +847,6 @@ router.post(
   }
 );
 
-// 11. Download / stream an attachment (participant check required)
 router.get('/attachments/:attachmentId', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -905,7 +884,6 @@ router.get('/attachments/:attachmentId', authMiddleware, async (req, res) => {
   }
 });
 
-// 12. Edit a message (sender only; supports editing captions on attachment messages)
 router.put('/conversations/:id/messages/:messageId', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -967,10 +945,7 @@ router.put('/conversations/:id/messages/:messageId', authMiddleware, async (req,
       { message: message._id },
       {
         $set: { editedAt: new Date() },
-        $setOnInsert: {
-          conversation: req.params.id,
-          message: message._id
-        }
+        $setOnInsert: { conversation: req.params.id, message: message._id }
       },
       { upsert: true, new: true }
     );
@@ -984,7 +959,6 @@ router.put('/conversations/:id/messages/:messageId', authMiddleware, async (req,
   }
 });
 
-// 13. Delete a message along with its attachments, voice notes, and metadata (sender only)
 router.delete('/conversations/:id/messages/:messageId', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -1027,7 +1001,6 @@ router.delete('/conversations/:id/messages/:messageId', authMiddleware, async (r
   }
 });
 
-// 14. Delete a single attachment (removes whole message if no caption or other files remain)
 router.delete(
   '/conversations/:id/messages/:messageId/attachments/:attachmentId',
   authMiddleware,
@@ -1101,7 +1074,6 @@ router.delete(
   }
 );
 
-// 15. Toggle an emoji reaction on a message
 router.post('/conversations/:id/messages/:messageId/reactions', authMiddleware, async (req, res) => {
   try {
     const currentUserId = getUserId(req);
@@ -1143,28 +1115,21 @@ router.post('/conversations/:id/messages/:messageId/reactions', authMiddleware, 
         });
         await meta.save();
       } catch (err) {
-        // Handle rare concurrent reaction creation
         if (err.code !== 11000) throw err;
         meta = await MessageMeta.findOne({ message: message._id });
         const idx = meta.reactions.findIndex(
           (r) => String(r.user?._id || r.user) === currentUserId && r.emoji === rawEmoji
         );
-        if (idx >= 0) {
-          meta.reactions.splice(idx, 1);
-        } else {
-          meta.reactions.push({ user: currentUserId, emoji: rawEmoji });
-        }
+        if (idx >= 0) meta.reactions.splice(idx, 1);
+        else meta.reactions.push({ user: currentUserId, emoji: rawEmoji });
         await meta.save();
       }
     } else {
       const idx = meta.reactions.findIndex(
         (r) => String(r.user?._id || r.user) === currentUserId && r.emoji === rawEmoji
       );
-      if (idx >= 0) {
-        meta.reactions.splice(idx, 1);
-      } else {
-        meta.reactions.push({ user: currentUserId, emoji: rawEmoji });
-      }
+      if (idx >= 0) meta.reactions.splice(idx, 1);
+      else meta.reactions.push({ user: currentUserId, emoji: rawEmoji });
       await meta.save();
     }
 

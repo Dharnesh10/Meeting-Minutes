@@ -1,3 +1,4 @@
+// client/src/components/MessageSidebar.jsx
 import React, { useState, useEffect, useMemo } from 'react';
 import { jwtDecode } from 'jwt-decode';
 import { alpha } from '@mui/material/styles';
@@ -14,6 +15,7 @@ import {
   ListItemAvatar,
   ListItemText,
   Avatar,
+  Badge,
   Chip,
   Button,
   Dialog,
@@ -40,6 +42,21 @@ import {
   VideoCall,
   FiberManualRecord
 } from '@mui/icons-material';
+
+const PRESENCE_META = {
+  available: { label: 'Available', color: '#4caf50' },
+  busy: { label: 'Busy', color: '#d32f2f' },
+  dnd: { label: 'Do not disturb', color: '#c62828' },
+  brb: { label: 'Be right back', color: '#f59e0b' },
+  away: { label: 'Away', color: '#eab308' },
+  offline: { label: 'Offline', color: '#94a3b8' }
+};
+
+function getPresenceMeta(user) {
+  if (!user) return PRESENCE_META.offline;
+  if (user.inCall) return PRESENCE_META.busy;
+  return PRESENCE_META[user.presence] || PRESENCE_META.available;
+}
 
 function getCurrentUserId() {
   const stored = localStorage.getItem('userId');
@@ -70,17 +87,13 @@ export default function MessageSidebar({
 }) {
   const currentUserId = getCurrentUserId();
 
-  // 0 = Chats, 1 = People
   const [activeTab, setActiveTab] = useState(0);
-
-  // Search people to start a direct/self chat or call
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [chatError, setChatError] = useState('');
 
-  // Create Group dialog state
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [groupUserSearch, setGroupUserSearch] = useState('');
@@ -107,7 +120,6 @@ export default function MessageSidebar({
     return map;
   }, [activeConversationCalls]);
 
-  // Fetch matching users when searching OR when People tab is active
   useEffect(() => {
     if (!showUserList) {
       setSearchResults([]);
@@ -121,17 +133,12 @@ export default function MessageSidebar({
       setSearchError('');
       try {
         const res = await axios.get('/messages/users/search', {
-          params: {
-            query: searchQuery.trim(),
-            includeSelf: 'true'
-          }
+          params: { query: searchQuery.trim(), includeSelf: 'true' }
         });
         if (!Array.isArray(res.data)) {
           throw new Error('Unexpected response from server. Check your API URL.');
         }
-        if (!cancelled) {
-          setSearchResults(res.data);
-        }
+        if (!cancelled) setSearchResults(res.data);
       } catch (err) {
         console.error('[MessageSidebar] Search error:', err);
         if (!cancelled) {
@@ -139,9 +146,7 @@ export default function MessageSidebar({
           setSearchError(err.message || 'Failed to load users');
         }
       } finally {
-        if (!cancelled) {
-          setSearching(false);
-        }
+        if (!cancelled) setSearching(false);
       }
     }, 250);
 
@@ -151,7 +156,6 @@ export default function MessageSidebar({
     };
   }, [searchQuery, showUserList]);
 
-  // Load users inside Create Group dialog (loads everyone immediately when opened)
   useEffect(() => {
     if (!groupDialogOpen) {
       setGroupSearchResults([]);
@@ -163,26 +167,17 @@ export default function MessageSidebar({
       setGroupSearching(true);
       try {
         const res = await axios.get('/messages/users/search', {
-          params: {
-            query: groupUserSearch.trim(),
-            includeSelf: 'false'
-          }
+          params: { query: groupUserSearch.trim(), includeSelf: 'false' }
         });
         if (!Array.isArray(res.data)) {
           throw new Error('Unexpected response from server. Check your API URL.');
         }
-        if (!cancelled) {
-          setGroupSearchResults(res.data);
-        }
+        if (!cancelled) setGroupSearchResults(res.data);
       } catch (err) {
         console.error('[MessageSidebar] Group user search error:', err);
-        if (!cancelled) {
-          setGroupError(err.message || 'Failed to load users');
-        }
+        if (!cancelled) setGroupError(err.message || 'Failed to load users');
       } finally {
-        if (!cancelled) {
-          setGroupSearching(false);
-        }
+        if (!cancelled) setGroupSearching(false);
       }
     }, 250);
 
@@ -209,13 +204,11 @@ export default function MessageSidebar({
   };
 
   const handleToggleGroupMember = (user) => {
-    setSelectedMembers((prev) => {
-      const exists = prev.some((m) => m._id === user._id);
-      if (exists) {
-        return prev.filter((m) => m._id !== user._id);
-      }
-      return [...prev, user];
-    });
+    setSelectedMembers((prev) =>
+      prev.some((m) => m._id === user._id)
+        ? prev.filter((m) => m._id !== user._id)
+        : [...prev, user]
+    );
   };
 
   const handleCreateGroup = async () => {
@@ -273,7 +266,6 @@ export default function MessageSidebar({
         ...sx
       }}
     >
-      {/* Header */}
       <Box
         sx={{
           px: 2,
@@ -298,8 +290,7 @@ export default function MessageSidebar({
                 height: 20,
                 fontSize: '0.68rem',
                 fontWeight: 700,
-                bgcolor: (theme) =>
-                  theme.palette.mode === 'dark' ? 'primary.dark' : '#1e3a8a',
+                bgcolor: (theme) => (theme.palette.mode === 'dark' ? 'primary.dark' : '#1e3a8a'),
                 color: '#fff'
               }}
             />
@@ -320,12 +311,7 @@ export default function MessageSidebar({
                 size="small"
                 color="primary"
                 onClick={onStartInstantMeet}
-                sx={{
-                  border: '1px solid',
-                  borderColor: 'divider',
-                  borderRadius: 1.5,
-                  p: 0.55
-                }}
+                sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1.5, p: 0.55 }}
               >
                 <VideoCall fontSize="small" />
               </IconButton>
@@ -344,10 +330,7 @@ export default function MessageSidebar({
                 fontSize: '0.75rem',
                 lineHeight: 1.3,
                 borderRadius: 1.5,
-                '& .MuiButton-startIcon': {
-                  mr: 0.5,
-                  ml: -0.25
-                }
+                '& .MuiButton-startIcon': { mr: 0.5, ml: -0.25 }
               }}
             >
               Group
@@ -356,7 +339,6 @@ export default function MessageSidebar({
         </Stack>
       </Box>
 
-      {/* Search Bar */}
       <Box sx={{ px: 2, pb: 1 }}>
         <TextField
           fullWidth
@@ -381,15 +363,10 @@ export default function MessageSidebar({
               </InputAdornment>
             )
           }}
-          sx={{
-            '& input::placeholder': { fontSize: '11px !important' },
-            '& input::-webkit-input-placeholder': { fontSize: '11px !important' },
-            '& .MuiOutlinedInput-input::placeholder': { fontSize: '11px !important' }
-          }}
+          sx={{ '& input::placeholder': { fontSize: '11px !important' } }}
         />
       </Box>
 
-      {/* Tabs: Chats vs People */}
       <Tabs
         value={activeTab}
         onChange={(_, v) => setActiveTab(v)}
@@ -406,7 +383,6 @@ export default function MessageSidebar({
         </Alert>
       )}
 
-      {/* Search / People List OR Conversations List */}
       <Box sx={{ flex: 1, overflowY: 'auto' }}>
         {showUserList ? (
           <Box sx={{ p: 1 }}>
@@ -437,6 +413,7 @@ export default function MessageSidebar({
                 {searchResults.map((user) => {
                   const isSelfUser = String(user._id) === currentUserId;
                   const showCallActions = Boolean(onCallUser && !isSelfUser);
+                  const pMeta = getPresenceMeta(user);
 
                   return (
                     <ListItem
@@ -476,23 +453,38 @@ export default function MessageSidebar({
                     >
                       <ListItemButton
                         onClick={() => handleStartDirectChat(user)}
-                        sx={{
-                          borderRadius: 1.5,
-                          alignItems: 'flex-start',
-                          pr: showCallActions ? 8.5 : 1.5
-                        }}
+                        sx={{ borderRadius: 1.5, alignItems: 'flex-start', pr: showCallActions ? 8.5 : 1.5 }}
                       >
                         <ListItemAvatar sx={{ mt: 0.5, minWidth: 48 }}>
-                          <Avatar
-                            sx={{
-                              bgcolor: isSelfUser ? 'info.main' : 'primary.main',
-                              width: 36,
-                              height: 36,
-                              fontSize: '0.9rem'
-                            }}
-                          >
-                            {user.firstName?.[0]?.toUpperCase() || 'U'}
-                          </Avatar>
+                          <Tooltip title={pMeta.label}>
+                            <Badge
+                              overlap="circular"
+                              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                              badgeContent={
+                                <Box
+                                  sx={{
+                                    width: 10,
+                                    height: 10,
+                                    borderRadius: '50%',
+                                    bgcolor: pMeta.color,
+                                    border: '2px solid',
+                                    borderColor: 'background.paper'
+                                  }}
+                                />
+                              }
+                            >
+                              <Avatar
+                                sx={{
+                                  bgcolor: isSelfUser ? 'info.main' : 'primary.main',
+                                  width: 36,
+                                  height: 36,
+                                  fontSize: '0.9rem'
+                                }}
+                              >
+                                {user.firstName?.[0]?.toUpperCase() || 'U'}
+                              </Avatar>
+                            </Badge>
+                          </Tooltip>
                         </ListItemAvatar>
                         <ListItemText
                           primaryTypographyProps={{ component: 'div' }}
@@ -503,34 +495,20 @@ export default function MessageSidebar({
                                 {user.firstName} {user.lastName}
                                 {isSelfUser ? ' (You)' : ''}
                               </Typography>
-                              {isSelfUser && (
-                                <Chip
-                                  label="Self"
-                                  size="small"
-                                  color="info"
-                                  variant="outlined"
-                                  sx={{ height: 17, fontSize: '0.62rem' }}
-                                />
-                              )}
                               {user.role && (
-                                <Chip
-                                  label={user.role}
-                                  size="small"
-                                  sx={{ height: 17, fontSize: '0.62rem' }}
-                                />
+                                <Chip label={user.role} size="small" sx={{ height: 17, fontSize: '0.62rem' }} />
                               )}
                             </Stack>
                           }
                           secondary={
-                            <Stack spacing={0.2} sx={{ mt: 0.25 }}>
+                            <Stack spacing={0.15} sx={{ mt: 0.2 }}>
                               <Typography variant="caption" color="text.secondary" noWrap>
-                                {user.email}
+                                {pMeta.label}
+                                {user.statusMessage ? ` • ${user.statusMessage}` : ''}
                               </Typography>
                               <Typography variant="caption" color="text.secondary" noWrap>
                                 {user.facultyId || 'No ID'}
-                                {user.department?.name
-                                  ? ` • ${user.department.name}${user.department.code ? ` (${user.department.code})` : ''}`
-                                  : ''}
+                                {user.department?.code ? ` • ${user.department.code}` : ''}
                               </Typography>
                             </Stack>
                           }
@@ -554,33 +532,29 @@ export default function MessageSidebar({
               </Typography>
             ) : (
               conversations.map((conv) => {
-                const isSelf =
-                  conv.isSelf || (!conv.isGroup && conv.participants?.length === 1);
+                const isSelf = conv.isSelf || (!conv.isGroup && conv.participants?.length === 1);
                 const other = !conv.isGroup
                   ? isSelf
                     ? conv.participants?.[0]
                     : getOtherParticipant(conv)
                   : null;
-                const baseName =
-                  `${other?.firstName || ''} ${other?.lastName || ''}`.trim() || 'User';
-                const title = conv.isGroup
-                  ? conv.name
-                  : isSelf
-                    ? `${baseName} (You)`
-                    : baseName;
+                const pMeta = other ? getPresenceMeta(other) : null;
+                const baseName = `${other?.firstName || ''} ${other?.lastName || ''}`.trim() || 'User';
+                const title = conv.isGroup ? conv.name : isSelf ? `${baseName} (You)` : baseName;
                 const subtitle = conv.lastMessage?.text
                   ? `${conv.isGroup && conv.lastMessage.sender?.firstName ? `${conv.lastMessage.sender.firstName}: ` : ''}${conv.lastMessage.text}`
                   : isSelf
                     ? 'Message yourself'
                     : conv.isGroup
                       ? `${conv.participants?.length || 0} members`
-                      : other?.email || '';
+                      : other?.statusMessage || pMeta?.label || other?.email || '';
                 const unreadCount = Number(conv.unreadCount || 0);
                 const hasUnread = !isSelf && unreadCount > 0;
                 const isSelected = selectedConversation?._id === conv._id;
                 const liveCall = activeCallsByConversation.get(String(conv._id)) || null;
-                const isUserInLiveCall =
-                  Boolean(liveCall && activeCallId && String(activeCallId) === String(liveCall._id));
+                const isUserInLiveCall = Boolean(
+                  liveCall && activeCallId && String(activeCallId) === String(liveCall._id)
+                );
 
                 const rightPadding = liveCall && onJoinCall ? 9 : hasUnread ? 6.5 : 1.5;
 
@@ -621,14 +595,7 @@ export default function MessageSidebar({
                               e.stopPropagation();
                               onJoinCall(liveCall);
                             }}
-                            sx={{
-                              px: 1.1,
-                              py: 0.3,
-                              minWidth: 'auto',
-                              fontSize: '0.7rem',
-                              lineHeight: 1.25,
-                              borderRadius: 4
-                            }}
+                            sx={{ px: 1.1, py: 0.3, minWidth: 'auto', fontSize: '0.7rem', borderRadius: 4 }}
                           >
                             {isUserInLiveCall ? 'Return' : 'Join'}
                           </Button>
@@ -664,34 +631,51 @@ export default function MessageSidebar({
                         pr: rightPadding,
                         bgcolor: (theme) =>
                           hasUnread
-                            ? alpha(
-                                theme.palette.primary.main,
-                                theme.palette.mode === 'dark' ? 0.16 : 0.07
-                              )
+                            ? alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.16 : 0.07)
                             : 'transparent',
                         '&.Mui-selected': {
                           bgcolor: (theme) =>
-                            alpha(
-                              theme.palette.primary.main,
-                              theme.palette.mode === 'dark' ? 0.24 : 0.13
-                            )
+                            alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.24 : 0.13)
                         }
                       }}
                     >
                       <ListItemAvatar>
-                        <Avatar
-                          sx={{
-                            bgcolor: isSelf
-                              ? 'info.main'
-                              : conv.isGroup
-                                ? 'secondary.main'
-                                : hasUnread
-                                  ? '#1e3a8a'
-                                  : 'primary.main'
-                          }}
-                        >
-                          {conv.isGroup ? <Group /> : baseName.charAt(0).toUpperCase()}
-                        </Avatar>
+                        {!conv.isGroup && pMeta ? (
+                          <Tooltip title={pMeta.label}>
+                            <Badge
+                              overlap="circular"
+                              anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                              badgeContent={
+                                <Box
+                                  sx={{
+                                    width: 10,
+                                    height: 10,
+                                    borderRadius: '50%',
+                                    bgcolor: pMeta.color,
+                                    border: '2px solid',
+                                    borderColor: 'background.paper'
+                                  }}
+                                />
+                              }
+                            >
+                              <Avatar
+                                sx={{
+                                  bgcolor: isSelf
+                                    ? 'info.main'
+                                    : hasUnread
+                                      ? '#1e3a8a'
+                                      : 'primary.main'
+                                }}
+                              >
+                                {baseName.charAt(0).toUpperCase()}
+                              </Avatar>
+                            </Badge>
+                          </Tooltip>
+                        ) : (
+                          <Avatar sx={{ bgcolor: 'secondary.main' }}>
+                            <Group />
+                          </Avatar>
+                        )}
                       </ListItemAvatar>
                       <ListItemText
                         primaryTypographyProps={{ component: 'div' }}
@@ -713,15 +697,6 @@ export default function MessageSidebar({
                             >
                               {title}
                             </Typography>
-                            {isSelf && (
-                              <Chip
-                                label="Self"
-                                size="small"
-                                color="info"
-                                variant="outlined"
-                                sx={{ height: 18, fontSize: '0.62rem', flexShrink: 0 }}
-                              />
-                            )}
                             {liveCall && (
                               <Chip
                                 icon={
@@ -779,38 +754,23 @@ export default function MessageSidebar({
               {groupError}
             </Alert>
           )}
-
           <TextField
             fullWidth
             size="small"
             placeholder="Group Name *"
             value={groupName}
             onChange={(e) => setGroupName(e.target.value)}
-            sx={{
-              mb: 2,
-              '& input::placeholder': { fontSize: '11px !important' },
-              '& input::-webkit-input-placeholder': { fontSize: '11px !important' },
-              '& .MuiOutlinedInput-input::placeholder': { fontSize: '11px !important' }
-            }}
+            sx={{ mb: 2 }}
           />
-
           <TextField
             fullWidth
             size="small"
             placeholder="Search members (name, email, faculty ID, department)..."
             value={groupUserSearch}
             onChange={(e) => setGroupUserSearch(e.target.value)}
-            InputProps={{
-              endAdornment: groupSearching ? <CircularProgress size={16} /> : null
-            }}
-            sx={{
-              mb: 1.5,
-              '& input::placeholder': { fontSize: '11px !important' },
-              '& input::-webkit-input-placeholder': { fontSize: '11px !important' },
-              '& .MuiOutlinedInput-input::placeholder': { fontSize: '11px !important' }
-            }}
+            InputProps={{ endAdornment: groupSearching ? <CircularProgress size={16} /> : null }}
+            sx={{ mb: 1.5 }}
           />
-
           {selectedMembers.length > 0 && (
             <Box sx={{ mb: 2 }}>
               <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.75 }}>
@@ -830,7 +790,6 @@ export default function MessageSidebar({
               </Stack>
             </Box>
           )}
-
           <Paper variant="outlined" sx={{ maxHeight: 220, overflowY: 'auto' }}>
             {!groupSearching && groupSearchResults.length === 0 ? (
               <Typography variant="body2" color="text.secondary" sx={{ p: 2, textAlign: 'center' }}>
@@ -858,13 +817,7 @@ export default function MessageSidebar({
                         }`}
                       />
                       {isAdded && (
-                        <Chip
-                          icon={<Check />}
-                          label="Added"
-                          size="small"
-                          color="primary"
-                          sx={{ height: 22 }}
-                        />
+                        <Chip icon={<Check />} label="Added" size="small" color="primary" sx={{ height: 22 }} />
                       )}
                     </ListItemButton>
                   );

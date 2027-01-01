@@ -11,6 +11,7 @@ import {
   IconButton,
   Stack,
   Avatar,
+  Badge,
   Chip,
   Dialog,
   DialogTitle,
@@ -62,6 +63,21 @@ import EmojiPickerPopover from '../components/EmojiPickerPopover';
 import { useCall } from '../context/CallContext';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+const PRESENCE_DOT = {
+  available: { label: 'Available', color: '#4caf50' },
+  busy: { label: 'Busy', color: '#d32f2f' },
+  dnd: { label: 'Do not disturb', color: '#c62828' },
+  brb: { label: 'Be right back', color: '#f59e0b' },
+  away: { label: 'Away', color: '#eab308' },
+  offline: { label: 'Offline', color: '#94a3b8' }
+};
+
+function getPresenceDot(user) {
+  if (!user) return PRESENCE_DOT.offline;
+  if (user.inCall) return PRESENCE_DOT.busy;
+  return PRESENCE_DOT[user.presence] || PRESENCE_DOT.available;
+}
 
 function getSeenInfo(msg, currentUserId, isGroup, isSelf) {
   if (isSelf || msg?._optimistic || !Array.isArray(msg?.readBy)) return null;
@@ -481,6 +497,9 @@ export default function Messages() {
   const [newMessage, setNewMessage] = useState('');
   const [pageError, setPageError] = useState('');
 
+  // Profile card popup for direct chat header / group members
+  const [profileCardUser, setProfileCardUser] = useState(null);
+
   // Attachments & uploading
   const [selectedFile, setSelectedFile] = useState(null);
   const [selectedFilePreviewUrl, setSelectedFilePreviewUrl] = useState(null);
@@ -699,7 +718,12 @@ export default function Messages() {
   useEffect(() => {
     fetchConversations();
     const interval = setInterval(fetchConversations, 5000);
-    return () => clearInterval(interval);
+    const onPresenceUpdated = () => fetchConversations();
+    window.addEventListener('presence:updated', onPresenceUpdated);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('presence:updated', onPresenceUpdated);
+    };
   }, [fetchConversations]);
 
   useEffect(() => {
@@ -1256,7 +1280,6 @@ export default function Messages() {
       createdAt: new Date().toISOString()
     };
 
-    // Bump sequence so any in-flight GET doesn't race with this send
     messageFetchSeqRef.current += 1;
 
     setPageError('');
@@ -1469,6 +1492,8 @@ export default function Messages() {
         : selectedConversation.participants?.find((p) => String(p._id) !== currentUserId)
       : null;
 
+  const otherPresence = otherUser ? getPresenceDot(otherUser) : null;
+
   const isGroupAdmin =
     selectedConversation?.isGroup &&
     String(selectedConversation.admin?._id || selectedConversation.admin || '') === currentUserId;
@@ -1599,23 +1624,45 @@ export default function Messages() {
                   <ArrowBack fontSize="small" />
                 </IconButton>
 
-                <Avatar
-                  sx={{
-                    bgcolor: isSelfConversation
-                      ? 'info.main'
-                      : selectedConversation.isGroup
-                        ? 'secondary.main'
-                        : 'primary.main'
-                  }}
-                >
-                  {selectedConversation.isGroup ? (
+                {!selectedConversation.isGroup && otherUser ? (
+                  <Tooltip title={otherPresence?.label || 'Available'}>
+                    <Badge
+                      overlap="circular"
+                      anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                      onClick={() => setProfileCardUser(otherUser)}
+                      sx={{ cursor: 'pointer' }}
+                      badgeContent={
+                        <Box
+                          sx={{
+                            width: 11,
+                            height: 11,
+                            borderRadius: '50%',
+                            bgcolor: otherPresence?.color || '#4caf50',
+                            border: '2px solid',
+                            borderColor: 'background.paper'
+                          }}
+                        />
+                      }
+                    >
+                      <Avatar
+                        sx={{
+                          bgcolor: isSelfConversation ? 'info.main' : 'primary.main'
+                        }}
+                      >
+                        {otherUser?.firstName?.[0]?.toUpperCase() || 'U'}
+                      </Avatar>
+                    </Badge>
+                  </Tooltip>
+                ) : (
+                  <Avatar sx={{ bgcolor: 'secondary.main' }}>
                     <Group />
-                  ) : (
-                    otherUser?.firstName?.[0]?.toUpperCase() || 'U'
-                  )}
-                </Avatar>
+                  </Avatar>
+                )}
 
-                <Box sx={{ minWidth: 0 }}>
+                <Box
+                  onClick={() => otherUser && setProfileCardUser(otherUser)}
+                  sx={{ minWidth: 0, cursor: otherUser ? 'pointer' : 'default' }}
+                >
                   <Typography variant="subtitle1" fontWeight={700} noWrap>
                     {selectedConversation.isGroup
                       ? selectedConversation.name
@@ -1626,11 +1673,11 @@ export default function Messages() {
                   <Typography variant="caption" color="text.secondary" noWrap display="block">
                     {selectedConversation.isGroup
                       ? `${selectedConversation.participants?.length || 0} members`
-                      : isSelfConversation
-                        ? `Message yourself • ${otherUser?.email || ''}`
-                        : `${otherUser?.email || ''}${otherUser?.role ? ` • ${otherUser.role}` : ''}${
-                            otherUser?.department?.code ? ` (${otherUser.department.code})` : ''
-                          }`}
+                      : `${otherPresence?.label || 'Available'}${
+                          otherUser?.statusMessage ? ` • ${otherUser.statusMessage}` : ''
+                        } • ${otherUser?.email || ''}${
+                          otherUser?.role ? ` • ${otherUser.role}` : ''
+                        }${otherUser?.department?.code ? ` (${otherUser.department.code})` : ''}`}
                   </Typography>
                 </Box>
               </Stack>
@@ -2569,6 +2616,80 @@ export default function Messages() {
         activeEmojis={activeReactionEmojis}
       />
 
+      {/* View Profile Card Dialog */}
+      <Dialog
+        open={Boolean(profileCardUser)}
+        onClose={() => setProfileCardUser(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', py: 1.5 }}>
+          <Typography variant="subtitle1" fontWeight={700}>Profile</Typography>
+          <IconButton size="small" onClick={() => setProfileCardUser(null)}>
+            <Close fontSize="small" />
+          </IconButton>
+        </DialogTitle>
+        {profileCardUser && (
+          <DialogContent dividers>
+            <Stack spacing={1.25}>
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <Avatar sx={{ width: 52, height: 52, bgcolor: 'primary.main', fontWeight: 700 }}>
+                  {profileCardUser.firstName?.[0]?.toUpperCase() || 'U'}
+                </Avatar>
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="subtitle1" fontWeight={700} noWrap>
+                    {profileCardUser.firstName} {profileCardUser.lastName}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" display="block" noWrap>
+                    {profileCardUser.email}
+                  </Typography>
+                  <Chip
+                    size="small"
+                    label={
+                      profileCardUser.inCall
+                        ? 'Busy (In call)'
+                        : getPresenceDot(profileCardUser).label
+                    }
+                    sx={{ mt: 0.5, height: 20, fontSize: '0.7rem' }}
+                  />
+                </Box>
+              </Stack>
+              {profileCardUser.statusMessage && (
+                <Typography variant="body2" color="text.secondary">
+                  “{profileCardUser.statusMessage}”
+                </Typography>
+              )}
+              <Typography variant="body2">
+                <strong>Faculty ID:</strong> {profileCardUser.facultyId || '—'}
+              </Typography>
+              <Typography variant="body2">
+                <strong>Department:</strong>{' '}
+                {profileCardUser.department?.fullName || profileCardUser.department?.name || '—'}
+              </Typography>
+              <Typography variant="body2">
+                <strong>Position:</strong>{' '}
+                {profileCardUser.position?.name || profileCardUser.role || '—'}
+              </Typography>
+              {profileCardUser.phone && (
+                <Typography variant="body2">
+                  <strong>Phone:</strong> {profileCardUser.phone}
+                </Typography>
+              )}
+              {profileCardUser.lastSeen && (
+                <Typography variant="caption" color="text.secondary">
+                  Last seen: {new Date(profileCardUser.lastSeen).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+                </Typography>
+              )}
+            </Stack>
+          </DialogContent>
+        )}
+        <DialogActions>
+          <Button size="small" onClick={() => setProfileCardUser(null)}>
+            Close
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       <Dialog
         open={Boolean(deleteConfirm)}
         onClose={() => !deletingBusy && setDeleteConfirm(null)}
@@ -2724,7 +2845,10 @@ export default function Messages() {
                     }
                   >
                     <ListItemAvatar>
-                      <Avatar sx={{ width: 32, height: 32, fontSize: '0.85rem' }}>
+                      <Avatar
+                        onClick={() => setProfileCardUser(member)}
+                        sx={{ width: 32, height: 32, fontSize: '0.85rem', cursor: 'pointer' }}
+                      >
                         {member.firstName?.[0]?.toUpperCase() || 'U'}
                       </Avatar>
                     </ListItemAvatar>
@@ -2732,7 +2856,12 @@ export default function Messages() {
                       primaryTypographyProps={{ component: 'div' }}
                       primary={
                         <Stack direction="row" spacing={1} alignItems="center">
-                          <Typography variant="body2" fontWeight={600}>
+                          <Typography
+                            variant="body2"
+                            fontWeight={600}
+                            onClick={() => setProfileCardUser(member)}
+                            sx={{ cursor: 'pointer' }}
+                          >
                             {member.firstName} {member.lastName}
                             {isCurrentUser ? ' (You)' : ''}
                           </Typography>

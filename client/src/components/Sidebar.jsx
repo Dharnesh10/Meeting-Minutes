@@ -138,6 +138,38 @@ export default function Sidebar({ open, setOpen }) {
   const [meetingsOpen, setMeetingsOpen] = useState(() =>
     location.pathname.startsWith('/my-meetings')
   );
+  const [totalUnread, setTotalUnread] = useState(0);
+
+  const fetchUnread = useCallback(async () => {
+    const token = localStorage.getItem('token');
+    if (!token) {
+      setTotalUnread(0);
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API_CONFIG.baseURL}/messages/unread-count`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setTotalUnread(data.totalUnread || 0);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchUnread();
+    const interval = setInterval(fetchUnread, 10000);
+    window.addEventListener('messages:unread-updated', fetchUnread);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('messages:unread-updated', fetchUnread);
+    };
+  }, [fetchUnread, location.pathname]);
 
   // Sync user details from localStorage / JWT
   useEffect(() => {
@@ -196,7 +228,12 @@ export default function Sidebar({ open, setOpen }) {
 
   const menuItems = [
     { text: 'Home', icon: <Home sx={{ fontSize: 19 }} />, path: '/' },
-    { text: 'Messages', icon: <ChatBubbleOutline sx={{ fontSize: 19 }} />, path: '/messages' },
+    {
+      text: 'Messages',
+      icon: <ChatBubbleOutline sx={{ fontSize: 19 }} />,
+      path: '/messages',
+      badge: totalUnread
+    },
     {
       text: 'My Meetings',
       icon: <EventNote sx={{ fontSize: 19 }} />,
@@ -564,7 +601,19 @@ export default function Sidebar({ open, setOpen }) {
                     }}
                   >
                     {badgeValue > 0 ? (
-                      <Badge badgeContent={badgeValue} color="error">
+                      <Badge
+                        badgeContent={badgeValue}
+                        color="error"
+                        max={99}
+                        sx={{
+                          '& .MuiBadge-badge': {
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            minWidth: 17,
+                            height: 17
+                          }
+                        }}
+                      >
                         {item.icon}
                       </Badge>
                     ) : (

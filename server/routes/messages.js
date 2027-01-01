@@ -297,6 +297,43 @@ async function deleteMessageAndCleanup(message, conversation) {
   return newLastMessageId;
 }
 
+// 1. Get total unread message count across ALL chats (for Sidebar red badge)
+router.get('/unread-count', authMiddleware, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const totalUnread = await Message.countDocuments({
+      recipient: userId, // or conversation participants includes userId
+      sender: { $ne: userId },
+      readBy: { $ne: userId } // or isRead: false
+    });
+
+    res.status(200).send({ totalUnread });
+  } catch (err) {
+    console.error('Unread count error:', err);
+    res.status(500).send({ message: 'Server error' });
+  }
+});
+
+// 2. Mark all messages in a conversation as read when user opens the chat
+router.put('/:conversationId/read', authMiddleware, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    await Message.updateMany(
+      {
+        conversation: req.params.conversationId,
+        sender: { $ne: userId },
+        readBy: { $ne: userId }
+      },
+      { $addToSet: { readBy: userId } }
+    );
+
+    res.status(200).send({ success: true });
+  } catch (err) {
+    console.error('Mark read error:', err);
+    res.status(500).send({ message: 'Server error' });
+  }
+});
+
 // 1. Search or browse users (supports full name, email, facultyId, role, department)
 router.get('/users/search', authMiddleware, async (req, res) => {
   try {

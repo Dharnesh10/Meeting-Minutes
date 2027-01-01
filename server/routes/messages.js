@@ -101,11 +101,20 @@ async function getActiveCallUserIds() {
 function applyLiveCallPresence(users, activeCallIds) {
   return (users || []).map((u) => {
     const plain = typeof u.toObject === 'function' ? u.toObject() : { ...u };
-    const inCall = Boolean(plain.inCall || activeCallIds.has(String(plain._id)));
+    const inCall = activeCallIds.has(String(plain._id));
+
+    let presence = plain.presence || 'available';
+    if (inCall) {
+      presence = 'busy';
+    } else if (plain.inCall && presence === 'busy') {
+      // Only clear 'busy' if it came from a stale call flag, not an explicit busy state
+      presence = plain.preferredPresence || 'available';
+    }
+
     return {
       ...plain,
       inCall,
-      presence: inCall ? 'busy' : plain.presence || 'available'
+      presence
     };
   });
 }

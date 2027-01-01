@@ -1503,7 +1503,7 @@ export default function Messages() {
         : selectedConversation.participants?.find((p) => String(p._id) !== currentUserId)
       : null;
 
-  const otherPresence = otherUser ? getPresenceDot(otherUser) : null;
+  const otherPresence = otherUser ? getPresenceMeta(otherUser) : null;
 
   const isGroupAdmin =
     selectedConversation?.isGroup &&
@@ -2659,7 +2659,7 @@ export default function Messages() {
                     label={
                       profileCardUser.inCall
                         ? 'Busy (In call)'
-                        : getPresenceDot(profileCardUser).label
+                        : getPresenceMeta(profileCardUser).label
                     }
                     sx={{ mt: 0.5, height: 20, fontSize: '0.7rem' }}
                   />

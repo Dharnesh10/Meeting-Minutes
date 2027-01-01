@@ -81,6 +81,7 @@ function PresenceGlyph({ presence, size = 13 }) {
   return <CheckCircleOutline sx={{ fontSize: size, color: opt.color }} />;
 }
 
+
 function getPageTitle(pathname) {
   if (pathname === '/') return 'Home';
   if (pathname.startsWith('/edit-meeting/')) return 'Edit Meeting';
@@ -251,6 +252,32 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
       console.error('Failed to fetch notifications:', error);
     }
   }, []);
+
+  useEffect(() => {
+  const sendHeartbeat = (payload, useKeepalive = false) => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetch(`${API_CONFIG.baseURL}/users/me/presence`, {
+      method: 'PUT',
+      keepalive: useKeepalive,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify(payload)
+    }).catch(() => {});
+  };
+
+  sendHeartbeat({ heartbeat: true });
+  const timer = setInterval(() => sendHeartbeat({ heartbeat: true }), 60000);
+  const onPageHide = () => sendHeartbeat({ presence: 'offline' }, true);
+
+  window.addEventListener('pagehide', onPageHide);
+  return () => {
+    clearInterval(timer);
+    window.removeEventListener('pagehide', onPageHide);
+  };
+}, []);
 
   useEffect(() => {
     if (!token) return;

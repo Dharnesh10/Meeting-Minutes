@@ -64,7 +64,7 @@ import { useCall } from '../context/CallContext';
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
 
-const PRESENCE_DOT = {
+const PRESENCE_META = {
   available: { label: 'Available', color: '#4caf50' },
   busy: { label: 'Busy', color: '#d32f2f' },
   dnd: { label: 'Do not disturb', color: '#c62828' },
@@ -73,22 +73,21 @@ const PRESENCE_DOT = {
   offline: { label: 'Offline', color: '#94a3b8' }
 };
 
-function getPresenceDot(user, nowMs = Date.now()) {
-  if (!user) return PRESENCE_DOT.offline;
-  if (user.inCall || user.presence === 'busy') return PRESENCE_DOT.busy;
-  if (user.presence === 'dnd') return PRESENCE_DOT.dnd;
-  if (user.presence === 'brb') return PRESENCE_DOT.brb;
-  if (user.presence === 'offline') return PRESENCE_DOT.offline;
+function getPresenceMeta(user, nowMs = Date.now()) {
+  if (!user) return PRESENCE_META.offline;
+  if (user.inCall || user.presence === 'busy') return PRESENCE_META.busy;
+  if (user.presence === 'offline') return PRESENCE_META.offline;
+  if (user.presence === 'dnd') return PRESENCE_META.dnd;
+  if (user.presence === 'brb') return PRESENCE_META.brb;
 
   const lastSeenMs = user.lastSeen ? new Date(user.lastSeen).getTime() : 0;
-  if (lastSeenMs) {
-    const idleMs = nowMs - lastSeenMs;
-    if (idleMs > 10 * 60 * 1000) return PRESENCE_DOT.offline;
-    if (idleMs > 2 * 60 * 1000) return PRESENCE_DOT.away;
-  }
+  if (!lastSeenMs) return PRESENCE_META.offline;
 
-  if (user.presence === 'away') return PRESENCE_DOT.away;
-  return PRESENCE_DOT.available;
+  const idleMs = nowMs - lastSeenMs;
+  if (idleMs > 10 * 60 * 1000) return PRESENCE_META.offline;
+  if (idleMs > 2 * 60 * 1000 || user.presence === 'away') return PRESENCE_META.away;
+
+  return PRESENCE_META.available;
 }
 
 function getSeenInfo(msg, currentUserId, isGroup, isSelf) {

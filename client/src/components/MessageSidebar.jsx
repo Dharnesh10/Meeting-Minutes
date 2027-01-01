@@ -55,18 +55,17 @@ const PRESENCE_META = {
 function getPresenceMeta(user, nowMs = Date.now()) {
   if (!user) return PRESENCE_META.offline;
   if (user.inCall || user.presence === 'busy') return PRESENCE_META.busy;
+  if (user.presence === 'offline') return PRESENCE_META.offline;
   if (user.presence === 'dnd') return PRESENCE_META.dnd;
   if (user.presence === 'brb') return PRESENCE_META.brb;
-  if (user.presence === 'offline') return PRESENCE_META.offline;
 
   const lastSeenMs = user.lastSeen ? new Date(user.lastSeen).getTime() : 0;
-  if (lastSeenMs) {
-    const idleMs = nowMs - lastSeenMs;
-    if (idleMs > 10 * 60 * 1000) return PRESENCE_META.offline;
-    if (idleMs > 2 * 60 * 1000) return PRESENCE_META.away;
-  }
+  if (!lastSeenMs) return PRESENCE_META.offline;
 
-  if (user.presence === 'away') return PRESENCE_META.away;
+  const idleMs = nowMs - lastSeenMs;
+  if (idleMs > 10 * 60 * 1000) return PRESENCE_META.offline;
+  if (idleMs > 2 * 60 * 1000 || user.presence === 'away') return PRESENCE_META.away;
+
   return PRESENCE_META.available;
 }
 

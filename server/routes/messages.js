@@ -297,40 +297,67 @@ async function deleteMessageAndCleanup(message, conversation) {
   return newLastMessageId;
 }
 
+// Helper: get conversation IDs where the user is a participant (excluding self-only chats)
+async function getUserConversationIds(userId) {
+  if (!mongoose.isValidObjectId(userId)) return [];
+  const userObjId = new mongoose.Types.ObjectId(userId);
+  const convs = await Conversation.find({
+    participants: userObjId,
+    $expr: { $gt: [{ $size: '$participants' }, 1] }
+  }).select('_id').lean();
+  return convs.map((c) => c._id);
+}
+
 // 1. Get total unread message count across ALL chats (for Sidebar red badge)
 router.get('/unread-count', authMiddleware, async (req, res) => {
   try {
-    const userId = req.user.id;
+    res.set('Cache-Control', 'no-store');
+    const userId = getUserId(req);
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(200).send({ totalUnread: 0 });
+    }
+
+    const userObjId = new mongoose.Types.ObjectId(userId);
+    const conversationIds = await getUserConversationIds(userId);
+    if (!conversationIds.length) {
+      return res.status(200).send({ totalUnread: 0 });
+    }
+
     const totalUnread = await Message.countDocuments({
-      recipient: userId, // or conversation participants includes userId
-      sender: { $ne: userId },
-      readBy: { $ne: userId } // or isRead: false
+      conversation: { $in: conversationIds },
+      sender: { $ne: userObjId },
+      readBy: { $ne: userObjId }
     });
 
-    res.status(200).send({ totalUnread });
+    return res.status(200).send({ totalUnread });
   } catch (err) {
     console.error('Unread count error:', err);
-    res.status(500).send({ message: 'Server error' });
+    return res.status(500).send({ message: 'Server error' });
   }
 });
 
 // 2. Mark all messages in a conversation as read when user opens the chat
 router.put('/:conversationId/read', authMiddleware, async (req, res) => {
   try {
-    const userId = req.user.id;
+    const userId = getUserId(req);
+    if (!mongoose.isValidObjectId(req.params.conversationId)) {
+      return res.status(400).send({ message: 'Invalid conversation ID' });
+    }
+
+    const userObjId = new mongoose.Types.ObjectId(userId);
     await Message.updateMany(
       {
         conversation: req.params.conversationId,
-        sender: { $ne: userId },
-        readBy: { $ne: userId }
+        sender: { $ne: userObjId },
+        readBy: { $ne: userObjId }
       },
-      { $addToSet: { readBy: userId } }
+      { $addToSet: { readBy: userObjId } }
     );
 
-    res.status(200).send({ success: true });
+    return res.status(200).send({ success: true });
   } catch (err) {
     console.error('Mark read error:', err);
-    res.status(500).send({ message: 'Server error' });
+    return res.status(500).send({ message: 'Server error' });
   }
 });
 
@@ -421,7 +448,42 @@ router.get('/conversations', authMiddleware, async (req, res) => {
       return new Date(b.updatedAt) - new Date(a.updatedAt);
     });
 
-    return res.status(200).send(conversations);
+    const userObjId = new mongoose.Types.ObjectId(currentUserId);
+    const nonSelfConvIds = conversations
+      .filter((c) => !(!c.isGroup && c.participants?.length === 1))
+      .map((c) => c._id);
+
+    const unreadCountsByConv = new Map();
+    if (nonSelfConvIds.length > 0) {
+      const counts = await Message.aggregate([
+        {
+          $match: {
+            conversation: { $in: nonSelfConvIds },
+            sender: { $ne: userObjId },
+            readBy: { $ne: userObjId }
+          }
+        },
+        {
+          $group: {
+            _id: '$conversation',
+            count: { $sum: 1 }
+          }
+        }
+      ]);
+      for (const row of counts) {
+        unreadCountsByConv.set(String(row._id), row.count);
+      }
+    }
+
+    const withUnread = conversations.map((conv) => {
+      const plain = typeof conv.toObject === 'function' ? conv.toObject() : conv;
+      return {
+        ...plain,
+        unreadCount: unreadCountsByConv.get(String(plain._id)) || 0
+      };
+    });
+
+    return res.status(200).send(withUnread);
   } catch (err) {
     console.error('Fetch conversations error:', err);
     return res.status(500).send({ message: 'Failed to load conversations' });
@@ -640,6 +702,17 @@ router.get('/conversations/:id/messages', authMiddleware, async (req, res) => {
       return res.status(403).send({ message: 'Access denied' });
     }
 
+    const userObjId = new mongoose.Types.ObjectId(currentUserId);
+    // Mark incoming messages in this conversation as read when loaded
+    await Message.updateMany(
+      {
+        conversation: req.params.id,
+        sender: { $ne: userObjId },
+        readBy: { $ne: userObjId }
+      },
+      { $addToSet: { readBy: userObjId } }
+    );
+
     const messages = await Message.find({ conversation: req.params.id })
       .populate('sender', 'firstName lastName email facultyId')
       .sort({ createdAt: 1 });
@@ -681,7 +754,8 @@ router.post('/conversations/:id/messages', authMiddleware, async (req, res) => {
     const message = new Message({
       conversation: req.params.id,
       sender: currentUserId,
-      text: text.trim()
+      text: text.trim(),
+      readBy: [currentUserId]
     });
     await message.save();
 
@@ -751,7 +825,8 @@ router.post(
       const message = new Message({
         conversation: req.params.id,
         sender: currentUserId,
-        text: messageText
+        text: messageText,
+        readBy: [currentUserId]
       });
       await message.save();
 

@@ -4,6 +4,15 @@ const jwt = require('jsonwebtoken');
 const Joi = require('joi');
 const passwordComplexity = require('joi-password-complexity');
 
+const PRESENCE_VALUES = [
+  'available',
+  'busy',
+  'dnd',
+  'brb',
+  'away',
+  'offline'
+];
+
 const userSchema = new mongoose.Schema(
   {
     firstName: {
@@ -35,35 +44,67 @@ const userSchema = new mongoose.Schema(
       unique: true,
       uppercase: true,
       trim: true
-      // Example: IT001, CS045, MA012
     },
     department: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Department',
       required: true
     },
-    // Enum removed so admin-created positions save cleanly
     role: {
       type: String,
       required: true,
       trim: true
-      // Existing defaults: HOD, Professor, Associate Professor,
-      // Assistant Professor Level 1/2/3, Lecturer, Admin
     },
-    // Reference to dynamic Position document managed in Admin Console
     position: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Position',
       default: null
     },
 
-    // Contact details
+    // Editable profile & contact details
+    personalEmail: {
+      type: String,
+      lowercase: true,
+      trim: true,
+      default: ''
+    },
     phone: {
       type: String,
-      trim: true
+      trim: true,
+      default: ''
+    },
+    dob: {
+      type: Date,
+      default: null
     },
 
-    // Status & soft-deactivation (preserves meeting/chat history)
+    // Microsoft Teams-style presence & activity
+    presence: {
+      type: String,
+      enum: PRESENCE_VALUES,
+      default: 'available'
+    },
+    preferredPresence: {
+      type: String,
+      enum: ['available', 'dnd', 'away', 'offline'],
+      default: 'available'
+    },
+    statusMessage: {
+      type: String,
+      trim: true,
+      maxlength: 140,
+      default: ''
+    },
+    inCall: {
+      type: Boolean,
+      default: false
+    },
+    lastSeen: {
+      type: Date,
+      default: Date.now
+    },
+
+    // Status & soft-deactivation
     isActive: {
       type: Boolean,
       default: true,
@@ -79,13 +120,10 @@ const userSchema = new mongoose.Schema(
       default: null
     },
 
-    // Incremented on password reset / deactivation / role changes to revoke old JWTs
     tokenVersion: {
       type: Number,
       default: 0
     },
-
-    // Permissions
     isAdmin: {
       type: Boolean,
       default: false
@@ -94,8 +132,6 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false
     },
-
-    // Acting HOD override (independent of permanent position)
     isActingHod: {
       type: Boolean,
       default: false
@@ -116,14 +152,12 @@ const userSchema = new mongoose.Schema(
 userSchema.index({ department: 1, isActive: 1 });
 userSchema.index({ role: 1, isActive: 1 });
 
-// Check whether an Acting HOD override is currently active and unexpired
 userSchema.methods.hasActiveActingHod = function () {
   if (this.isActive === false || !this.isActingHod) return false;
   if (!this.actingHodUntil) return true;
   return new Date(this.actingHodUntil) > new Date();
 };
 
-// Generate auth token with live privilege flags and tokenVersion
 userSchema.methods.generateAuthToken = function () {
   const actingActive = this.hasActiveActingHod();
   const effectiveIsAdmin = Boolean(this.isAdmin || this.role === 'Admin');
@@ -141,7 +175,7 @@ userSchema.methods.generateAuthToken = function () {
       ? this.actingHodDepartment._id
       : this.actingHodDepartment;
 
-  const token = jwt.sign(
+  return jwt.sign(
     {
       id: this._id,
       email: this.email,
@@ -157,10 +191,8 @@ userSchema.methods.generateAuthToken = function () {
     process.env.JWTPRIVATEKEY,
     { expiresIn: '7d' }
   );
-  return token;
 };
 
-// Sync privilege flags cleanly on save while allowing demotions and deactivation
 userSchema.pre('save', function () {
   if (this.isActive === false) {
     this.canApproveMeetings = false;
@@ -181,7 +213,6 @@ userSchema.pre('save', function () {
 
 const User = mongoose.models.User || mongoose.model('User', userSchema);
 
-// Validation function (preserved for existing signup/validation callers)
 const validate = (data) => {
   const schema = Joi.object({
     firstName: Joi.string().trim().required().label('First Name'),
@@ -192,9 +223,11 @@ const validate = (data) => {
     department: Joi.string().required().label('Department'),
     role: Joi.string().trim().required().label('Role'),
     position: Joi.string().allow('', null).label('Position'),
-    phone: Joi.string().allow('', null).label('Phone')
+    phone: Joi.string().allow('', null).label('Phone'),
+    personalEmail: Joi.string().email().allow('', null).label('Personal Email'),
+    dob: Joi.date().allow('', null).label('Date of Birth')
   });
   return schema.validate(data);
 };
 
-module.exports = { User, validate };
+module.exports = { User, validate, PRESENCE_VALUES };

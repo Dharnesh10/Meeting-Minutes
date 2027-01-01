@@ -28,6 +28,8 @@ import PendingApprovals from './pages/PendingApprovals';
 import Messages from './pages/Messages';
 import AdminDashboard from './pages/AdminDashboard';
 import IncomingCallBanner from './components/IncomingCallBanner';
+import Profile from './pages/Profile';
+import Settings from './pages/Settings';
 import './App.css';
 
 function readRole() {
@@ -207,6 +209,8 @@ function AppContent() {
               <Route path="/calendar" element={<Calendar />} />
               <Route path="/pending-approvals" element={<PendingApprovals />} />
               <Route path="/messages" element={<Messages />} />
+              <Route path="/profile" element={<Profile />} />
+              <Route path="/settings" element={<Settings />} />
               <Route
                 path="/admin"
                 element={

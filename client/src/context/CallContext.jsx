@@ -4,6 +4,27 @@ import API_CONFIG from '../config/api';
 
 const CallContext = createContext(null);
 
+async function syncCallPresence(inCall) {
+  try {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    const res = await fetch(`${API_CONFIG.baseURL}/users/me/presence`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ inCall })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      window.dispatchEvent(new CustomEvent('presence:updated', { detail: data }));
+    }
+  } catch {
+    // Ignore presence sync errors
+  }
+}
+
 export function CallProvider({ children }) {
   const [activeCall, setActiveCall] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -55,6 +76,7 @@ export function CallProvider({ children }) {
           audioOnly: Boolean(audioOnly)
         };
         setCallState(session);
+        await syncCallPresence(true);
         return session;
       } catch (err) {
         setError(err.message || 'Unable to start call');
@@ -70,6 +92,7 @@ export function CallProvider({ children }) {
     const current = activeCallRef.current;
     setCallState(null);
     setError('');
+    await syncCallPresence(false);
 
     if (current?.roomType === 'chat' && (current?.callSessionId || current?.roomName)) {
       try {
@@ -97,6 +120,7 @@ export function CallProvider({ children }) {
       const current = activeCallRef.current;
       setCallState(null);
       setError('');
+      await syncCallPresence(false);
 
       if (markEndedOnServer && (current?.callSessionId || current?.roomName)) {
         try {

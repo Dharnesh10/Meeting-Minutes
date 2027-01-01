@@ -80,6 +80,36 @@ function handleSingleUpload(req, res, next) {
   });
 }
 
+async function getActiveCallUserIds() {
+  const sessions = await CallSession.find({
+    status: { $in: ['ringing', 'active'] }
+  })
+    .select('participants.user participants.status')
+    .lean();
+
+  const activeIds = new Set();
+  for (const s of sessions) {
+    for (const p of s.participants || []) {
+      if (p?.user && (p.status === 'joined' || p.status === 'ringing')) {
+        activeIds.add(String(p.user));
+      }
+    }
+  }
+  return activeIds;
+}
+
+function applyLiveCallPresence(users, activeCallIds) {
+  return (users || []).map((u) => {
+    const plain = typeof u.toObject === 'function' ? u.toObject() : { ...u };
+    const inCall = Boolean(plain.inCall || activeCallIds.has(String(plain._id)));
+    return {
+      ...plain,
+      inCall,
+      presence: inCall ? 'busy' : plain.presence || 'available'
+    };
+  });
+}
+
 function populateConversation(query) {
   return query
     .populate({
@@ -398,14 +428,17 @@ router.get('/users/search', authMiddleware, async (req, res) => {
       }
     }
 
-    const users = await User.find(filter)
-      .populate('department', 'name code fullName')
-      .populate('position', 'name code')
-      .select(USER_SELECT)
-      .sort({ firstName: 1, lastName: 1 })
-      .limit(50);
+    const [users, activeCallIds] = await Promise.all([
+      User.find(filter)
+        .populate('department', 'name code fullName')
+        .populate('position', 'name code')
+        .select(USER_SELECT)
+        .sort({ firstName: 1, lastName: 1 })
+        .limit(50),
+      getActiveCallUserIds()
+    ]);
 
-    return res.status(200).send(users);
+    return res.status(200).send(applyLiveCallPresence(users, activeCallIds));
   } catch (err) {
     console.error('User search error:', err);
     return res.status(500).send({ message: 'Failed to search users' });
@@ -417,9 +450,12 @@ router.get('/conversations', authMiddleware, async (req, res) => {
     const currentUserId = getUserId(req);
     await getOrCreateSelfConversation(currentUserId);
 
-    const allConversations = await populateConversation(
-      Conversation.find({ participants: currentUserId })
-    ).sort({ updatedAt: -1 });
+    const [allConversations, activeCallIds] = await Promise.all([
+      populateConversation(Conversation.find({ participants: currentUserId })).sort({
+        updatedAt: -1
+      }),
+      getActiveCallUserIds()
+    ]);
 
     let seenSelf = false;
     const conversations = allConversations.filter((conv) => {
@@ -468,6 +504,7 @@ router.get('/conversations', authMiddleware, async (req, res) => {
       const plain = typeof conv.toObject === 'function' ? conv.toObject() : conv;
       return {
         ...plain,
+        participants: applyLiveCallPresence(plain.participants, activeCallIds),
         unreadCount: unreadCountsByConv.get(String(plain._id)) || 0
       };
     });
@@ -518,7 +555,12 @@ router.post('/conversations/direct', authMiddleware, async (req, res) => {
       conversation = await populateConversation(Conversation.findById(conversation._id));
     }
 
-    return res.status(200).send(conversation);
+    const activeCallIds = await getActiveCallUserIds();
+    const plain = typeof conversation.toObject === 'function' ? conversation.toObject() : conversation;
+    return res.status(200).send({
+      ...plain,
+      participants: applyLiveCallPresence(plain.participants, activeCallIds)
+    });
   } catch (err) {
     console.error('Direct chat error:', err);
     return res.status(500).send({ message: 'Failed to start conversation' });

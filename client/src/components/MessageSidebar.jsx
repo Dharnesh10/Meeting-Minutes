@@ -52,10 +52,22 @@ const PRESENCE_META = {
   offline: { label: 'Offline', color: '#94a3b8' }
 };
 
-function getPresenceMeta(user) {
+function getPresenceMeta(user, nowMs = Date.now()) {
   if (!user) return PRESENCE_META.offline;
-  if (user.inCall) return PRESENCE_META.busy;
-  return PRESENCE_META[user.presence] || PRESENCE_META.available;
+  if (user.inCall || user.presence === 'busy') return PRESENCE_META.busy;
+  if (user.presence === 'dnd') return PRESENCE_META.dnd;
+  if (user.presence === 'brb') return PRESENCE_META.brb;
+  if (user.presence === 'offline') return PRESENCE_META.offline;
+
+  const lastSeenMs = user.lastSeen ? new Date(user.lastSeen).getTime() : 0;
+  if (lastSeenMs) {
+    const idleMs = nowMs - lastSeenMs;
+    if (idleMs > 10 * 60 * 1000) return PRESENCE_META.offline;
+    if (idleMs > 2 * 60 * 1000) return PRESENCE_META.away;
+  }
+
+  if (user.presence === 'away') return PRESENCE_META.away;
+  return PRESENCE_META.available;
 }
 
 function getCurrentUserId() {

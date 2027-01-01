@@ -73,10 +73,22 @@ const PRESENCE_DOT = {
   offline: { label: 'Offline', color: '#94a3b8' }
 };
 
-function getPresenceDot(user) {
+function getPresenceDot(user, nowMs = Date.now()) {
   if (!user) return PRESENCE_DOT.offline;
-  if (user.inCall) return PRESENCE_DOT.busy;
-  return PRESENCE_DOT[user.presence] || PRESENCE_DOT.available;
+  if (user.inCall || user.presence === 'busy') return PRESENCE_DOT.busy;
+  if (user.presence === 'dnd') return PRESENCE_DOT.dnd;
+  if (user.presence === 'brb') return PRESENCE_DOT.brb;
+  if (user.presence === 'offline') return PRESENCE_DOT.offline;
+
+  const lastSeenMs = user.lastSeen ? new Date(user.lastSeen).getTime() : 0;
+  if (lastSeenMs) {
+    const idleMs = nowMs - lastSeenMs;
+    if (idleMs > 10 * 60 * 1000) return PRESENCE_DOT.offline;
+    if (idleMs > 2 * 60 * 1000) return PRESENCE_DOT.away;
+  }
+
+  if (user.presence === 'away') return PRESENCE_DOT.away;
+  return PRESENCE_DOT.available;
 }
 
 function getSeenInfo(msg, currentUserId, isGroup, isSelf) {

@@ -417,21 +417,31 @@ router.post('/', authMiddleware, async (req, res) => {
     const duration = meeting_duration || 60;
     const meeting_end_datetime = new Date(meeting_datetime.getTime() + duration * 60000);
 
+    // Build full attendee set first so offline venue capacity checks have the exact count
+    const allAttendeeIds = new Set();
+    if (attendees && attendees.length > 0) {
+      attendees.forEach((id) => allAttendeeIds.add(id.toString()));
+    }
+    if (departments && departments.length > 0) {
+      for (const deptId of departments) {
+        const deptUsers = await User.find({ department: deptId, isActive: true }).select('_id');
+        deptUsers.forEach((u) => allAttendeeIds.add(u._id.toString()));
+      }
+    }
+
     if (normalizedMode === 'offline' && venue) {
-      // 1. Verify venue exists and check capacity against total attendees (including host if counted)
       const venueDoc = await Venue.findById(venue).select('name code capacity');
       if (!venueDoc) {
         return res.status(404).send({ message: 'Selected venue not found' });
       }
 
-      const totalParticipants = allAttendeeIds.size; // or allAttendeeIds.size + 1 if host also sits in the room
+      const totalParticipants = allAttendeeIds.size;
       if (Number(venueDoc.capacity) > 0 && totalParticipants > Number(venueDoc.capacity)) {
         return res.status(400).send({
           message: `Selected venue "${venueDoc.name}" has a capacity of ${venueDoc.capacity}, which is not enough for ${totalParticipants} participant(s). Please choose a larger venue or switch to Online mode.`
         });
       }
 
-      // 2. Block if an active/ongoing meeting is currently in progress in this venue
       const activeInVenue = await ScheduledMeeting.findOne({
         venue,
         meetingMode: 'offline',
@@ -446,22 +456,22 @@ router.post('/', authMiddleware, async (req, res) => {
         });
       }
 
+      const venueConflicts = await ScheduledMeeting.find({
+        venue,
+        meetingMode: 'offline',
+        status: { $in: ['pending_approval', 'approved'] },
+        $or: [
+          { meeting_datetime: { $gte: meeting_datetime, $lt: meeting_end_datetime } },
+          { meeting_end_datetime: { $gt: meeting_datetime, $lte: meeting_end_datetime } },
+          { meeting_datetime: { $lte: meeting_datetime }, meeting_end_datetime: { $gte: meeting_end_datetime } }
+        ]
+      });
+
       if (venueConflicts.length > 0) {
         return res.status(400).send({
           message: 'Venue is not available for the selected time slot',
           conflicts: venueConflicts
         });
-      }
-    }
-
-    const allAttendeeIds = new Set();
-    if (attendees && attendees.length > 0) {
-      attendees.forEach((id) => allAttendeeIds.add(id.toString()));
-    }
-    if (departments && departments.length > 0) {
-      for (const deptId of departments) {
-        const deptUsers = await User.find({ department: deptId, isActive: true }).select('_id');
-        deptUsers.forEach((u) => allAttendeeIds.add(u._id.toString()));
       }
     }
 
@@ -671,6 +681,18 @@ router.put('/:id', authMiddleware, async (req, res) => {
     );
     meeting.meeting_end_datetime = meeting_end_datetime;
 
+    const allAttendeeIds = new Set();
+    const finalAttendees = attendees || meeting.attendees.map((a) => a.user.toString());
+    finalAttendees.forEach((id) => allAttendeeIds.add(id.toString()));
+
+    const finalDepartments = departments || meeting.departments;
+    if (finalDepartments && finalDepartments.length > 0) {
+      for (const deptId of finalDepartments) {
+        const deptUsers = await User.find({ department: deptId, isActive: true }).select('_id');
+        deptUsers.forEach((u) => allAttendeeIds.add(u._id.toString()));
+      }
+    }
+
     if (meeting.meetingMode === 'online') {
       meeting.venue = null;
     } else {
@@ -678,6 +700,34 @@ router.put('/:id', authMiddleware, async (req, res) => {
       if (!venueToCheck) {
         return res.status(400).send({ message: 'Venue is required for offline meetings' });
       }
+
+      const venueDoc = await Venue.findById(venueToCheck).select('name code capacity');
+      if (!venueDoc) {
+        return res.status(404).send({ message: 'Selected venue not found' });
+      }
+
+      const totalParticipants = allAttendeeIds.size;
+      if (Number(venueDoc.capacity) > 0 && totalParticipants > Number(venueDoc.capacity)) {
+        return res.status(400).send({
+          message: `Selected venue "${venueDoc.name}" has a capacity of ${venueDoc.capacity}, which is not enough for ${totalParticipants} participant(s). Please choose a larger venue or switch to Online mode.`
+        });
+      }
+
+      const activeInVenue = await ScheduledMeeting.findOne({
+        _id: { $ne: meeting._id },
+        venue: venueToCheck,
+        meetingMode: 'offline',
+        meetingStarted: true,
+        meetingEnded: { $ne: true },
+        status: 'approved'
+      }).select('meeting_name');
+
+      if (activeInVenue) {
+        return res.status(400).send({
+          message: `Venue "${venueDoc.name}" is currently occupied by an active meeting: "${activeInVenue.meeting_name}". Please select another venue.`
+        });
+      }
+
       const venueConflicts = await ScheduledMeeting.find({
         _id: { $ne: meeting._id },
         venue: venueToCheck,
@@ -693,18 +743,6 @@ router.put('/:id', authMiddleware, async (req, res) => {
         return res.status(400).send({ message: 'Venue is not available for the selected time slot' });
       }
       if (venue) meeting.venue = venue;
-    }
-
-    const allAttendeeIds = new Set();
-    const finalAttendees = attendees || meeting.attendees.map((a) => a.user.toString());
-    finalAttendees.forEach((id) => allAttendeeIds.add(id.toString()));
-
-    const finalDepartments = departments || meeting.departments;
-    if (finalDepartments && finalDepartments.length > 0) {
-      for (const deptId of finalDepartments) {
-        const deptUsers = await User.find({ department: deptId, isActive: true }).select('_id');
-        deptUsers.forEach((u) => allAttendeeIds.add(u._id.toString()));
-      }
     }
 
     const finalAttendeeIdsArray = Array.from(allAttendeeIds);

@@ -81,7 +81,6 @@ function PresenceGlyph({ presence, size = 13 }) {
   return <CheckCircleOutline sx={{ fontSize: size, color: opt.color }} />;
 }
 
-
 function getPageTitle(pathname) {
   if (pathname === '/') return 'Home';
   if (pathname.startsWith('/edit-meeting/')) return 'Edit Meeting';
@@ -135,6 +134,26 @@ function formatNotificationTime(date) {
   });
 }
 
+function syncStoredUserPresence(data) {
+  if (!data) return;
+  try {
+    const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+    const nextUser = {
+      ...storedUser,
+      presence: data.presence ?? storedUser.presence ?? 'available',
+      statusMessage:
+        typeof data.statusMessage === 'string'
+          ? data.statusMessage
+          : storedUser.statusMessage || '',
+      inCall: typeof data.inCall === 'boolean' ? data.inCall : storedUser.inCall,
+      lastSeen: data.lastSeen ?? storedUser.lastSeen
+    };
+    localStorage.setItem('user', JSON.stringify(nextUser));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -162,6 +181,13 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
   const effectivePresence = activeCall ? 'busy' : presence;
   const currentPresenceOption =
     PRESENCE_OPTIONS.find((p) => p.key === effectivePresence) || PRESENCE_OPTIONS[0];
+
+  const applyPresenceData = useCallback((data) => {
+    if (!data) return;
+    if (data.presence) setPresence(data.presence);
+    if (typeof data.statusMessage === 'string') setStatusMessage(data.statusMessage);
+    syncStoredUserPresence(data);
+  }, []);
 
   useEffect(() => {
     const activeToken = localStorage.getItem('token');
@@ -194,45 +220,54 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
       });
       if (res.ok) {
         const data = await res.json();
-        if (data?.presence) setPresence(data.presence);
-        if (typeof data?.statusMessage === 'string') setStatusMessage(data.statusMessage);
+        applyPresenceData(data);
       }
     } catch {
       // Ignore transient errors
     }
-  }, []);
+  }, [applyPresenceData]);
 
-  const updatePresence = useCallback(async (payload) => {
-    const activeToken = localStorage.getItem('token');
-    if (!activeToken) return;
-    try {
-      const res = await fetch(`${API_CONFIG.baseURL}/users/me/presence`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${activeToken}`
-        },
-        body: JSON.stringify(payload)
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setPresence(data.presence || 'available');
-        setStatusMessage(data.statusMessage || '');
-        window.dispatchEvent(new CustomEvent('presence:updated', { detail: data }));
+  const updatePresence = useCallback(
+    async (payload, { emitEvent = true, useKeepalive = false } = {}) => {
+      const activeToken = localStorage.getItem('token');
+      if (!activeToken) return;
+      try {
+        const res = await fetch(`${API_CONFIG.baseURL}/users/me/presence`, {
+          method: 'PUT',
+          keepalive: useKeepalive,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeToken}`
+          },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok && !useKeepalive) {
+          const data = await res.json();
+          applyPresenceData(data);
+          if (emitEvent) {
+            window.dispatchEvent(new CustomEvent('presence:updated', { detail: data }));
+          }
+        }
+      } catch (err) {
+        if (!useKeepalive) {
+          console.error('Failed to update presence:', err);
+        }
       }
-    } catch (err) {
-      console.error('Failed to update presence:', err);
-    }
-  }, []);
+    },
+    [applyPresenceData]
+  );
 
   useEffect(() => {
     const onPresenceUpdated = (e) => {
-      if (e.detail?.presence) setPresence(e.detail.presence);
-      if (typeof e.detail?.statusMessage === 'string') setStatusMessage(e.detail.statusMessage);
+      if (e.detail) {
+        applyPresenceData(e.detail);
+      } else {
+        fetchMePresence();
+      }
     };
     window.addEventListener('presence:updated', onPresenceUpdated);
     return () => window.removeEventListener('presence:updated', onPresenceUpdated);
-  }, []);
+  }, [applyPresenceData, fetchMePresence]);
 
   const fetchNotifications = useCallback(async () => {
     const activeToken = localStorage.getItem('token');
@@ -254,37 +289,36 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
   }, []);
 
   useEffect(() => {
-  const sendHeartbeat = (payload, useKeepalive = false) => {
-    const token = localStorage.getItem('token');
     if (!token) return;
-    fetch(`${API_CONFIG.baseURL}/users/me/presence`, {
-      method: 'PUT',
-      keepalive: useKeepalive,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify(payload)
-    }).catch(() => {});
-  };
 
-  sendHeartbeat({ heartbeat: true });
-  const timer = setInterval(() => sendHeartbeat({ heartbeat: true }), 60000);
-  const onPageHide = () => sendHeartbeat({ presence: 'offline' }, true);
+    updatePresence({ heartbeat: true }, { emitEvent: true });
+    const heartbeatTimer = setInterval(() => {
+      updatePresence({ heartbeat: true }, { emitEvent: true });
+    }, 60000);
 
-  window.addEventListener('pagehide', onPageHide);
-  return () => {
-    clearInterval(timer);
-    window.removeEventListener('pagehide', onPageHide);
-  };
-}, []);
+    const onPageHide = () => {
+      if (document.visibilityState === 'hidden') {
+        updatePresence({ presence: 'offline' }, { emitEvent: false, useKeepalive: true });
+      }
+    };
+
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      clearInterval(heartbeatTimer);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [token, updatePresence]);
 
   useEffect(() => {
     if (!token) return;
     fetchMePresence();
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 30000);
-    return () => clearInterval(interval);
+    const presenceInterval = setInterval(fetchMePresence, 15000);
+    const notificationInterval = setInterval(fetchNotifications, 30000);
+    return () => {
+      clearInterval(presenceInterval);
+      clearInterval(notificationInterval);
+    };
   }, [token, fetchMePresence, fetchNotifications]);
 
   const handleClose = () => {
@@ -341,9 +375,10 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
   };
 
   const handleLogout = async () => {
-    await updatePresence({ presence: 'offline' });
+    await updatePresence({ presence: 'offline' }, { emitEvent: true });
     handleClose();
     localStorage.removeItem('token');
+    localStorage.removeItem('user');
     navigate('/login');
   };
 
@@ -480,7 +515,11 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
             </IconButton>
           </Tooltip>
 
-          <Divider orientation="vertical" flexItem sx={{ mx: 0.4, my: 0.75, display: { xs: 'none', sm: 'block' } }} />
+          <Divider
+            orientation="vertical"
+            flexItem
+            sx={{ mx: 0.4, my: 0.75, display: { xs: 'none', sm: 'block' } }}
+          />
 
           <Tooltip title="Account & Status">
             <Box
@@ -722,7 +761,11 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
                       >
                         {notification.message}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.7rem', display: 'block', mt: 0.3 }}>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ fontSize: '0.7rem', display: 'block', mt: 0.3 }}
+                      >
                         {formatNotificationTime(notification.createdAt)}
                       </Typography>
                     </Box>
@@ -803,7 +846,12 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
                 {name}
               </Typography>
               {email && (
-                <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.71rem', display: 'block' }} noWrap>
+                <Typography
+                  variant="caption"
+                  color="text.secondary"
+                  sx={{ fontSize: '0.71rem', display: 'block' }}
+                  noWrap
+                >
                   {email}
                 </Typography>
               )}
@@ -818,7 +866,6 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
 
           <Divider />
 
-          {/* Status Submenu Trigger */}
           <Box sx={{ p: 0.6 }}>
             <MenuItem
               onClick={(e) => setStatusMenuAnchor(e.currentTarget)}
@@ -867,7 +914,10 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
               <ListItemIcon sx={{ minWidth: 30, color: 'text.secondary' }}>
                 <PersonOutline sx={{ fontSize: 18 }} />
               </ListItemIcon>
-              <ListItemText primary="Profile" primaryTypographyProps={{ fontSize: '0.82rem', fontWeight: 500 }} />
+              <ListItemText
+                primary="Profile"
+                primaryTypographyProps={{ fontSize: '0.82rem', fontWeight: 500 }}
+              />
             </MenuItem>
 
             <MenuItem
@@ -880,7 +930,10 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
               <ListItemIcon sx={{ minWidth: 30, color: 'text.secondary' }}>
                 <SettingsOutlined sx={{ fontSize: 18 }} />
               </ListItemIcon>
-              <ListItemText primary="Settings" primaryTypographyProps={{ fontSize: '0.82rem', fontWeight: 500 }} />
+              <ListItemText
+                primary="Settings"
+                primaryTypographyProps={{ fontSize: '0.82rem', fontWeight: 500 }}
+              />
             </MenuItem>
           </Box>
 
@@ -900,7 +953,10 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
               <ListItemIcon sx={{ minWidth: 30, color: 'error.main' }}>
                 <Logout sx={{ fontSize: 18 }} />
               </ListItemIcon>
-              <ListItemText primary="Logout" primaryTypographyProps={{ fontSize: '0.82rem', fontWeight: 500 }} />
+              <ListItemText
+                primary="Logout"
+                primaryTypographyProps={{ fontSize: '0.82rem', fontWeight: 500 }}
+              />
             </MenuItem>
           </Box>
         </Menu>
@@ -923,7 +979,7 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
               key={opt.key}
               selected={effectivePresence === opt.key}
               onClick={() => {
-                updatePresence({ presence: opt.key });
+                updatePresence({ presence: opt.key }, { emitEvent: true });
                 handleClose();
               }}
               sx={{ borderRadius: 1.25, minHeight: 36, px: 1.25 }}
@@ -937,7 +993,7 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
           <Divider sx={{ my: 0.5 }} />
           <MenuItem
             onClick={() => {
-              updatePresence({ reset: true });
+              updatePresence({ reset: true }, { emitEvent: true });
               handleClose();
             }}
             sx={{ borderRadius: 1.25, minHeight: 36, px: 1.25 }}
@@ -968,7 +1024,7 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
             <Button
               size="small"
               onClick={() => {
-                updatePresence({ statusMessage: '' });
+                updatePresence({ statusMessage: '' }, { emitEvent: true });
                 setStatusDialogOpen(false);
               }}
             >
@@ -981,7 +1037,7 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
               size="small"
               variant="contained"
               onClick={() => {
-                updatePresence({ statusMessage: statusDraft });
+                updatePresence({ statusMessage: statusDraft }, { emitEvent: true });
                 setStatusDialogOpen(false);
               }}
             >

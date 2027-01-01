@@ -136,6 +136,47 @@ mongoose
     console.error('❌ MongoDB connection error:', err);
   });
 
+  // Attendance heartbeat cleanup (every 30s)
+    setInterval(async () => {
+      if (mongoose.connection.readyState !== 1) return;
+      try {
+        const now = Date.now();
+        const activityStaleThreshold = new Date(now - 30000);
+        const awayThreshold = new Date(now - 2 * 60 * 1000);
+        const offlineThreshold = new Date(now - 10 * 60 * 1000);
+
+        await Promise.all([
+          UserActivity.updateMany(
+            { isCurrentlyActive: true, lastHeartbeat: { $lt: activityStaleThreshold } },
+            { $set: { isCurrentlyActive: false } }
+          ),
+          // Downgrade idle Available/BRB users to Away after 2 minutes
+          User.updateMany(
+            {
+              inCall: { $ne: true },
+              presence: { $in: ['available', 'brb'] },
+              lastSeen: { $lt: awayThreshold, $gte: offlineThreshold }
+            },
+            { $set: { presence: 'away' } }
+          ),
+          // Downgrade inactive users (except explicit DND) to Offline after 10 minutes
+          User.updateMany(
+            {
+              presence: { $nin: ['dnd', 'offline'] },
+              $or: [
+                { lastSeen: { $lt: offlineThreshold } },
+                { lastSeen: { $exists: false } },
+                { lastSeen: null }
+              ]
+            },
+            { $set: { presence: 'offline', inCall: false } }
+          )
+        ]);
+      } catch (err) {
+        console.error('Stale cleanup error:', err);
+      }
+    }, 30000);
+
 app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
   console.log('⏱️  Auto-cleanup running every 60 seconds');

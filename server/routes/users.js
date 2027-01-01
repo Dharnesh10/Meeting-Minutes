@@ -61,7 +61,6 @@ async function resolveReportsTo(userDoc) {
   return { label: 'Department HOD', role: 'HOD', user: null };
 }
 
-// Registration (kept intact, using validate)
 router.post('/', async (req, res) => {
   const { error, value } = validate(req.body);
   if (error) return res.status(400).send({ message: error.details[0].message });
@@ -83,7 +82,9 @@ router.post('/', async (req, res) => {
     position: value.position || null,
     phone: value.phone || '',
     personalEmail: value.personalEmail ? value.personalEmail.toLowerCase() : '',
-    dob: value.dob || null
+    dob: value.dob || null,
+    presence: 'offline',
+    lastSeen: null
   });
 
   return res.status(201).send({
@@ -94,7 +95,6 @@ router.post('/', async (req, res) => {
   });
 });
 
-// Current user profile with resolved reportsTo
 router.get('/me', auth, async (req, res) => {
   try {
     const userId = getUserId(req);
@@ -114,13 +114,12 @@ router.get('/me', auth, async (req, res) => {
   }
 });
 
-// Update editable profile fields only (name, work email, department, role, facultyId stay locked)
 router.put('/me', auth, async (req, res) => {
   try {
     const userId = getUserId(req);
     const { personalEmail, phone, dob, statusMessage } = req.body || {};
 
-    const update = {};
+    const update = { lastSeen: new Date() };
     if (personalEmail !== undefined) {
       update.personalEmail = String(personalEmail || '').trim().toLowerCase();
     }
@@ -154,7 +153,6 @@ router.put('/me', auth, async (req, res) => {
   }
 });
 
-// Update password
 router.put('/me/password', auth, async (req, res) => {
   try {
     const userId = getUserId(req);
@@ -187,20 +185,34 @@ router.put('/me/password', auth, async (req, res) => {
   }
 });
 
-// Update Teams-style presence / status message / call state
 router.put('/me/presence', auth, async (req, res) => {
   try {
     const userId = getUserId(req);
-    const { presence, statusMessage, inCall, reset, preferredPresence } = req.body || {};
+    const { presence, statusMessage, inCall, reset, preferredPresence, heartbeat } = req.body || {};
+
+    const existing = await User.findById(userId)
+      .select('presence preferredPresence inCall')
+      .lean();
+    if (!existing) return res.status(404).send({ message: 'User not found' });
 
     const update = { lastSeen: new Date() };
 
     if (reset) {
-      const existing = await User.findById(userId).select('inCall preferredPresence').lean();
-      const fallback = existing?.preferredPresence || 'available';
-      update.presence = existing?.inCall ? 'busy' : fallback;
+      const fallback = existing.preferredPresence || 'available';
+      update.presence = existing.inCall ? 'busy' : fallback;
       update.statusMessage = '';
     } else {
+      if (heartbeat && presence === undefined && typeof inCall !== 'boolean') {
+        if (existing.inCall) {
+          update.presence = 'busy';
+        } else if (existing.presence === 'offline') {
+          update.presence =
+            existing.preferredPresence && existing.preferredPresence !== 'offline'
+              ? existing.preferredPresence
+              : 'available';
+        }
+      }
+
       if (presence !== undefined) {
         if (!PRESENCE_VALUES.includes(presence)) {
           return res.status(400).send({ message: 'Invalid presence status' });
@@ -210,21 +222,24 @@ router.put('/me/presence', auth, async (req, res) => {
           update.preferredPresence = presence;
         }
       }
-      if (preferredPresence && ['available', 'dnd', 'away', 'offline'].includes(preferredPresence)) {
+
+      if (
+        preferredPresence &&
+        ['available', 'dnd', 'away', 'offline'].includes(preferredPresence)
+      ) {
         update.preferredPresence = preferredPresence;
       }
+
       if (statusMessage !== undefined) {
         update.statusMessage = String(statusMessage || '').trim().slice(0, 140);
       }
+
       if (typeof inCall === 'boolean') {
         update.inCall = inCall;
         if (inCall) {
           update.presence = 'busy';
-        } else {
-          const existing = await User.findById(userId).select('presence preferredPresence').lean();
-          if (existing?.presence === 'busy') {
-            update.presence = existing.preferredPresence || 'available';
-          }
+        } else if (existing.presence === 'busy' || update.presence === 'busy') {
+          update.presence = existing.preferredPresence || 'available';
         }
       }
     }
@@ -237,7 +252,6 @@ router.put('/me/presence', auth, async (req, res) => {
       .select('firstName lastName presence preferredPresence statusMessage inCall lastSeen')
       .lean();
 
-    if (!user) return res.status(404).send({ message: 'User not found' });
     return res.status(200).send(user);
   } catch (err) {
     console.error('[PUT /users/me/presence]', err);
@@ -245,7 +259,6 @@ router.put('/me/presence', auth, async (req, res) => {
   }
 });
 
-// Batch presence lookup for chats/headers
 router.get('/presence', auth, async (req, res) => {
   try {
     const rawIds = String(req.query.ids || '')

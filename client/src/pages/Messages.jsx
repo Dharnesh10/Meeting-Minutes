@@ -54,7 +54,8 @@ import {
   MoreVert,
   Call,
   Videocam,
-  FiberManualRecord
+  FiberManualRecord,
+  Schedule
 } from '@mui/icons-material';
 import MessageSidebar from '../components/MessageSidebar';
 import EmojiPickerPopover from '../components/EmojiPickerPopover';
@@ -487,6 +488,7 @@ export default function Messages() {
   const [memberSearching, setMemberSearching] = useState(false);
   const [groupActionError, setGroupActionError] = useState('');
 
+  const messagesCacheRef = useRef(new Map());
   const messagesEndRef = useRef(null);
   const selectedConvIdRef = useRef(null);
   const replyingToRef = useRef(null);
@@ -597,15 +599,38 @@ export default function Messages() {
 
   const fetchMessages = useCallback(async (convId, showLoader = false) => {
     if (!convId) return;
-    if (showLoader) setLoadingMessages(true);
+    const convKey = String(convId);
+    const hasCache = messagesCacheRef.current.has(convKey);
+    if (showLoader && !hasCache) setLoadingMessages(true);
+
     try {
       const res = await axios.get(`/messages/conversations/${convId}/messages`);
       if (selectedConvIdRef.current !== convId) return;
-      setMessages(Array.isArray(res.data) ? res.data : []);
+      const serverList = Array.isArray(res.data) ? res.data : [];
+      messagesCacheRef.current.set(convKey, serverList);
+
+      setMessages((prev) => {
+        const pending = prev.filter((m) => m._optimistic);
+        if (!pending.length) return serverList;
+
+        const serverKeys = new Set(
+          serverList.map(
+            (m) => `${String(m.sender?._id || m.sender || '')}:${m.text || ''}`
+          )
+        );
+        const stillPending = pending.filter(
+          (p) =>
+            !p._failed &&
+            !serverKeys.has(
+              `${String(p.sender?._id || p.sender || '')}:${p.text || ''}`
+            )
+        );
+        return [...serverList, ...stillPending];
+      });
       window.dispatchEvent(new Event('messages:unread-updated'));
     } catch (err) {
       console.error('[Messages] Fetch messages error:', err);
-      if (selectedConvIdRef.current === convId) {
+      if (selectedConvIdRef.current === convId && !hasCache) {
         setPageError(err.message || 'Failed to load messages');
       }
     } finally {
@@ -617,7 +642,7 @@ export default function Messages() {
 
   useEffect(() => {
     fetchConversations();
-    const interval = setInterval(fetchConversations, 4000);
+    const interval = setInterval(fetchConversations, 2500);
     return () => clearInterval(interval);
   }, [fetchConversations]);
 
@@ -627,7 +652,7 @@ export default function Messages() {
     fetchMessages(selectedConversation._id, true);
     const interval = setInterval(() => {
       fetchMessages(selectedConversation._id, false);
-    }, 2500);
+    }, 1500);
     return () => clearInterval(interval);
   }, [selectedConversation?._id, fetchMessages]);
 
@@ -689,6 +714,8 @@ export default function Messages() {
   }, [memberSearch, manageDialogOpen, selectedConversation?.isGroup]);
 
   const handleSelectConversation = async (conv) => {
+    if (!conv?._id) return;
+    const convKey = String(conv._id);
     setPageError('');
     cancelActiveRecording();
     clearVoiceDraft();
@@ -700,14 +727,21 @@ export default function Messages() {
     setActionMenu({ anchorEl: null, message: null });
     setComposerEmojiAnchor(null);
     shouldScrollBottomRef.current = true;
-    if (selectedConversation?._id !== conv?._id) {
+
+    const cached = messagesCacheRef.current.get(convKey);
+    if (cached) {
+      setMessages(cached);
+      setLoadingMessages(false);
+      prevMessageCountRef.current = cached.length;
+      prevLastMsgIdRef.current = cached.length ? cached[cached.length - 1]._id : null;
+    } else if (selectedConversation?._id !== conv._id) {
       setMessages([]);
       prevMessageCountRef.current = 0;
       prevLastMsgIdRef.current = null;
     }
     setSelectedConversation(conv);
 
-    if (conv?._id && Number(conv.unreadCount) > 0) {
+    if (Number(conv.unreadCount) > 0) {
       setConversations((prev) =>
         prev.map((c) => (c._id === conv._id ? { ...c, unreadCount: 0 } : c))
       );
@@ -720,7 +754,6 @@ export default function Messages() {
     }
   };
 
-  // Rest of Messages.jsx remains identical to your provided code...
   const focusComposer = () => {
     requestAnimationFrame(() => {
       messageInputRef.current?.focus();
@@ -734,7 +767,7 @@ export default function Messages() {
   };
 
   const handleStartEdit = (msg) => {
-    if (!msg || msg.callInfo?.callId) return;
+    if (!msg || msg.callInfo?.callId || msg._optimistic) return;
     cancelActiveRecording();
     clearVoiceDraft();
     clearSelectedFile();
@@ -796,7 +829,11 @@ export default function Messages() {
       );
       const updated = res.data;
       if (updated?._id) {
-        setMessages((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+        setMessages((prev) => {
+          const next = prev.map((m) => (m._id === updated._id ? updated : m));
+          messagesCacheRef.current.set(String(selectedConversation._id), next);
+          return next;
+        });
       }
     } catch (err) {
       console.error('[Messages] Reaction error:', err);
@@ -806,6 +843,10 @@ export default function Messages() {
 
   const requestDeleteMessage = (msg) => {
     if (!msg?._id) return;
+    if (msg._optimistic) {
+      setMessages((prev) => prev.filter((m) => m._id !== msg._id));
+      return;
+    }
     setDeleteConfirm({
       type: 'message',
       messageId: msg._id,
@@ -841,7 +882,11 @@ export default function Messages() {
           `/messages/conversations/${selectedConversation._id}/messages/${deleteConfirm.messageId}`
         );
         const deletedId = res.data?.deletedMessageId || deleteConfirm.messageId;
-        setMessages((prev) => prev.filter((m) => m._id !== deletedId));
+        setMessages((prev) => {
+          const next = prev.filter((m) => m._id !== deletedId);
+          messagesCacheRef.current.set(String(selectedConversation._id), next);
+          return next;
+        });
         if (editingMessage?._id === deletedId) handleCancelEdit();
         if (replyingTo?._id === deletedId) setReplyingTo(null);
       } else {
@@ -851,12 +896,20 @@ export default function Messages() {
         );
         if (res.data?.deletedMessage) {
           const deletedId = res.data?.deletedMessageId || deleteConfirm.messageId;
-          setMessages((prev) => prev.filter((m) => m._id !== deletedId));
+          setMessages((prev) => {
+            const next = prev.filter((m) => m._id !== deletedId);
+            messagesCacheRef.current.set(String(selectedConversation._id), next);
+            return next;
+          });
           if (editingMessage?._id === deletedId) handleCancelEdit();
           if (replyingTo?._id === deletedId) setReplyingTo(null);
         } else if (res.data?.message?._id) {
           const updated = res.data.message;
-          setMessages((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+          setMessages((prev) => {
+            const next = prev.map((m) => (m._id === updated._id ? updated : m));
+            messagesCacheRef.current.set(String(selectedConversation._id), next);
+            return next;
+          });
         }
       }
       setDeleteConfirm(null);
@@ -946,9 +999,11 @@ export default function Messages() {
 
       if (selectedConvIdRef.current === convId) {
         shouldScrollBottomRef.current = true;
-        setMessages((prev) =>
-          prev.some((m) => m._id === data._id) ? prev : [...prev, data]
-        );
+        setMessages((prev) => {
+          const next = prev.some((m) => m._id === data._id) ? prev : [...prev, data];
+          messagesCacheRef.current.set(String(convId), next);
+          return next;
+        });
       }
       fetchConversations();
       return true;
@@ -1078,7 +1133,11 @@ export default function Messages() {
         );
         const updated = res.data;
         if (updated?._id) {
-          setMessages((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+          setMessages((prev) => {
+            const next = prev.map((m) => (m._id === updated._id ? updated : m));
+            messagesCacheRef.current.set(String(selectedConversation._id), next);
+            return next;
+          });
         }
         setEditingMessage(null);
         setNewMessage('');
@@ -1105,25 +1164,78 @@ export default function Messages() {
       return;
     }
 
-    if (!newMessage.trim()) return;
+    const trimmed = newMessage.trim();
+    if (!trimmed) return;
+
+    const convId = selectedConversation._id;
+    const replySnapshot = replyingTo;
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    const optimisticMsg = {
+      _id: tempId,
+      _optimistic: true,
+      conversation: convId,
+      sender: { _id: currentUserId },
+      text: trimmed,
+      attachments: [],
+      replyTo: replySnapshot
+        ? {
+            _id: replySnapshot._id,
+            text: replySnapshot.text,
+            sender: replySnapshot.sender,
+            attachments: replySnapshot.attachments || [],
+            isDeleted: false
+          }
+        : null,
+      reactions: [],
+      createdAt: new Date().toISOString()
+    };
+
     setPageError('');
+    setNewMessage('');
+    setReplyingTo(null);
+    shouldScrollBottomRef.current = true;
+    setMessages((prev) => [...prev, optimisticMsg]);
+
+    // Optimistically bump lastMessage preview in the sidebar immediately
+    setConversations((prev) =>
+      prev.map((c) =>
+        c._id === convId
+          ? {
+              ...c,
+              updatedAt: optimisticMsg.createdAt,
+              lastMessage: {
+                _id: tempId,
+                text: trimmed,
+                sender: { _id: currentUserId }
+              }
+            }
+          : c
+      )
+    );
+
     try {
-      const payload = { text: newMessage };
-      if (replyingTo?._id) payload.replyTo = replyingTo._id;
+      const payload = { text: trimmed };
+      if (replySnapshot?._id) payload.replyTo = replySnapshot._id;
 
       const res = await axios.post(
-        `/messages/conversations/${selectedConversation._id}/messages`,
+        `/messages/conversations/${convId}/messages`,
         payload
       );
-      shouldScrollBottomRef.current = true;
-      setMessages((prev) =>
-        prev.some((m) => m._id === res.data._id) ? prev : [...prev, res.data]
-      );
-      setNewMessage('');
-      setReplyingTo(null);
+      const saved = res.data;
+
+      setMessages((prev) => {
+        const withoutTemp = prev.filter((m) => m._id !== tempId);
+        const next = withoutTemp.some((m) => m._id === saved._id)
+          ? withoutTemp
+          : [...withoutTemp, saved];
+        messagesCacheRef.current.set(String(convId), next);
+        return next;
+      });
       fetchConversations();
     } catch (err) {
       console.error('[Messages] Send message error:', err);
+      setMessages((prev) => prev.map((m) => (m._id === tempId ? { ...m, _failed: true } : m)));
       setPageError(err.message || 'Failed to send message');
     }
   };
@@ -1573,7 +1685,6 @@ export default function Messages() {
               </Alert>
             )}
 
-            {/* Message list, composer, menus, and dialogs remain identical */}
             <Box
               sx={{
                 flex: 1,
@@ -1671,8 +1782,13 @@ export default function Messages() {
                               xs: 'calc(100% - 36px)',
                               sm: 'min(68%, calc(100% - 140px))'
                             },
-                            bgcolor: isMine ? 'primary.main' : 'action.hover',
-                            color: isMine ? 'white' : 'text.primary'
+                            bgcolor: msg._failed
+                              ? 'error.main'
+                              : isMine
+                                ? 'primary.main'
+                                : 'action.hover',
+                            color: isMine || msg._failed ? 'white' : 'text.primary',
+                            opacity: msg._optimistic && !msg._failed ? 0.82 : 1
                           }}
                         >
                           {msg.replyTo && (
@@ -1838,11 +1954,12 @@ export default function Messages() {
                             </>
                           )}
 
-                          <Typography
-                            variant="caption"
+                          <Stack
+                            direction="row"
+                            spacing={0.4}
+                            justifyContent="flex-end"
+                            alignItems="center"
                             sx={{
-                              display: 'block',
-                              textAlign: 'right',
                               opacity: 0.75,
                               fontSize: '0.66rem',
                               lineHeight: 1.2,
@@ -1850,9 +1967,18 @@ export default function Messages() {
                               mt: 0.35
                             }}
                           >
-                            {msg.editedAt ? '(edited) ' : ''}
-                            {formatMessageTime(msg.createdAt)}
-                          </Typography>
+                            {msg._failed ? (
+                              <Typography variant="caption" sx={{ fontSize: '0.66rem' }}>
+                                Failed to send
+                              </Typography>
+                            ) : msg._optimistic ? (
+                              <Schedule sx={{ fontSize: 11 }} />
+                            ) : null}
+                            <Typography variant="caption" sx={{ fontSize: '0.66rem' }}>
+                              {msg.editedAt ? '(edited) ' : ''}
+                              {formatMessageTime(msg.createdAt)}
+                            </Typography>
+                          </Stack>
                         </Paper>
 
                         <Stack
@@ -1909,7 +2035,7 @@ export default function Messages() {
                                 <Reply sx={{ fontSize: 16 }} />
                               </IconButton>
                             </Tooltip>
-                            {isMine && !isCallMessage && (
+                            {isMine && !isCallMessage && !msg._optimistic && (
                               <Tooltip title="Edit">
                                 <IconButton
                                   size="small"
@@ -1974,6 +2100,105 @@ export default function Messages() {
               )}
               <div ref={messagesEndRef} />
             </Box>
+
+            {editingMessage && (
+              <Box
+                sx={{
+                  px: 2,
+                  py: 0.9,
+                  borderTop: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: 'action.hover',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.25
+                }}
+              >
+                <Edit fontSize="small" color="primary" />
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="caption" fontWeight={700} color="primary" display="block">
+                    Editing message
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" noWrap display="block">
+                    {getMessagePreviewText(editingMessage)}
+                  </Typography>
+                </Box>
+                <IconButton size="small" onClick={handleCancelEdit}>
+                  <Close fontSize="small" />
+                </IconButton>
+              </Box>
+            )}
+
+            {replyingTo && !editingMessage && (
+              <Box
+                sx={{
+                  px: 2,
+                  py: 0.9,
+                  borderTop: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: 'action.hover',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.25,
+                  borderLeft: '3px solid',
+                  borderLeftColor: 'primary.main'
+                }}
+              >
+                <Reply fontSize="small" color="primary" />
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="caption" fontWeight={700} color="primary" display="block">
+                    Replying to{' '}
+                    {String(replyingTo.sender?._id || replyingTo.sender || '') === currentUserId
+                      ? 'yourself'
+                      : `${replyingTo.sender?.firstName || ''} ${replyingTo.sender?.lastName || ''}`.trim() ||
+                        'User'}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" noWrap display="block">
+                    {getMessagePreviewText(replyingTo)}
+                  </Typography>
+                </Box>
+                <IconButton size="small" onClick={() => setReplyingTo(null)}>
+                  <Close fontSize="small" />
+                </IconButton>
+              </Box>
+            )}
+
+            {selectedFile && !isRecording && !voiceDraft && !editingMessage && (
+              <Box
+                sx={{
+                  px: 2,
+                  py: 1,
+                  borderTop: '1px solid',
+                  borderColor: 'divider',
+                  bgcolor: 'action.hover',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1.25
+                }}
+              >
+                {selectedFilePreviewUrl ? (
+                  <Box
+                    component="img"
+                    src={selectedFilePreviewUrl}
+                    alt={selectedFile.name}
+                    sx={{ width: 42, height: 42, borderRadius: 1, objectFit: 'cover', flexShrink: 0 }}
+                  />
+                ) : (
+                  <InsertDriveFile color="primary" fontSize="small" />
+                )}
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography variant="caption" fontWeight={600} noWrap display="block">
+                    {selectedFile.name}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
+                    {formatFileSize(selectedFile.size)}
+                  </Typography>
+                </Box>
+                <IconButton size="small" onClick={clearSelectedFile} disabled={uploading}>
+                  <Close fontSize="small" />
+                </IconButton>
+              </Box>
+            )}
 
             <Box
               sx={{
@@ -2175,7 +2400,8 @@ export default function Messages() {
         </MenuItem>
         {actionMenu.message &&
           String(actionMenu.message.sender?._id || actionMenu.message.sender) === currentUserId &&
-          !actionMenu.message.callInfo?.callId && (
+          !actionMenu.message.callInfo?.callId &&
+          !actionMenu.message._optimistic && (
             <MenuItem
               onClick={() => {
                 const msg = actionMenu.message;

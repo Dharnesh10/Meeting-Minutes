@@ -30,9 +30,14 @@ const positionSchema = new mongoose.Schema(
       isActingHod: { type: Boolean, default: false },
       isAdmin: { type: Boolean, default: false }
     },
+    limitScope: {
+      type: String,
+      enum: ['department', 'organization'],
+      default: 'department'
+    },
     maxPerDepartment: {
       type: Number,
-      default: null, // null = N/A (unlimited people in this position)
+      default: null, // null = N/A (unlimited). Used as org limit when limitScope === 'organization'
       min: 1
     },
     isSystem: {

@@ -354,6 +354,7 @@ export default function AdminDashboard() {
     hierarchyLevel: 50,
     isUnlimited: true,
     maxPerDepartment: '',
+    limitScope: 'department',
     canApproveMeetings: false,
     isHodLevel: false,
     isActingHod: false,
@@ -601,7 +602,7 @@ export default function AdminDashboard() {
     setUserDialog({ open: true, mode: 'edit', user: u });
   };
 
-  const submitUser = async (hodOverride = null) => {
+  const submitUser = async (override = null) => {
     setBusy(true);
     setError('');
 
@@ -625,7 +626,7 @@ export default function AdminDashboard() {
             ...(selectedPos?.name ? { role: selectedPos.name } : {})
           }),
       ...(isCreate ? { password: userForm.password } : {}),
-      ...(hodOverride || {})
+      ...(override || {})
     };
 
     try {
@@ -644,10 +645,30 @@ export default function AdminDashboard() {
       notifySuccess(isCreate ? 'User account created.' : 'User account updated.');
       await loadAll();
     } catch (err) {
-      if (err.status === 409 && err.data?.code === 'HOD_EXISTS') {
+      if (err.status === 409 && err.data?.code === 'PRINCIPAL_EXISTS') {
+        const actingPrincipalPos = positions.find((p) =>
+          /^acting principal$/i.test(String(p.name || '').trim())
+        );
         setHodConflict({
           open: true,
-          info: err.data,
+          info: {
+            ...err.data,
+            type: 'principal',
+            currentHod: err.data.currentPrincipal,
+            department: { name: 'Organization' }
+          },
+          demoteToPositionId: actingPrincipalPos?._id || '',
+          reassignPendingApprovals: true,
+          retry: (overridePayload) =>
+            submitUser({
+              ...overridePayload,
+              confirmReplacePrincipal: true
+            })
+        });
+      } else if (err.status === 409 && err.data?.code === 'HOD_EXISTS') {
+        setHodConflict({
+          open: true,
+          info: { ...err.data, type: 'hod' },
           demoteToPositionId: defaultDemotePositionId,
           reassignPendingApprovals: true,
           retry: (overridePayload) => submitUser(overridePayload)
@@ -794,6 +815,7 @@ export default function AdminDashboard() {
         hierarchyLevel: pos.hierarchyLevel ?? 50,
         isUnlimited: !hasLimit,
         maxPerDepartment: hasLimit ? String(pos.maxPerDepartment) : '',
+        limitScope: pos.limitScope || 'department',
         canApproveMeetings: Boolean(pos.permissions?.canApproveMeetings),
         isHodLevel: Boolean(pos.permissions?.isHodLevel),
         isActingHod: Boolean(pos.permissions?.isActingHod),
@@ -808,6 +830,7 @@ export default function AdminDashboard() {
         hierarchyLevel: 45,
         isUnlimited: true,
         maxPerDepartment: '',
+        limitScope: 'department',
         canApproveMeetings: false,
         isHodLevel: false,
         isActingHod: false,
@@ -834,6 +857,7 @@ export default function AdminDashboard() {
           description: posForm.description,
           hierarchyLevel: Number(posForm.hierarchyLevel),
           maxPerDepartment: parsedLimit,
+          limitScope: posForm.limitScope,
           permissions: {
             canApproveMeetings: posForm.canApproveMeetings,
             isHodLevel: posForm.isHodLevel,
@@ -918,7 +942,7 @@ export default function AdminDashboard() {
       if (err.status === 409 && err.data?.code === 'HOD_EXISTS') {
         setHodConflict({
           open: true,
-          info: err.data,
+          info: { ...err.data, type: 'hod' },
           demoteToPositionId: defaultDemotePositionId,
           reassignPendingApprovals: true,
           retry: (overridePayload) => submitSetHod(overridePayload)
@@ -1076,6 +1100,8 @@ export default function AdminDashboard() {
     sx: { mt: 0.5, borderRadius: 2, maxHeight: 280, bgcolor: 'background.paper', borderColor: 'divider' }
   };
 
+  const isPrincipalConflict = hodConflict.info?.type === 'principal';
+
   return (
     <Box sx={{ maxWidth: 1320, mx: 'auto', pb: 5, minWidth: 0 }}>
       {/* Header */}
@@ -1122,7 +1148,7 @@ export default function AdminDashboard() {
               />
             </Stack>
             <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.78rem' }}>
-              Manage users, credentials, positions, HOD assignments, departments, venues, and meetings.
+              Manage users, credentials, positions, HOD &amp; Principal assignments, departments, venues, and meetings.
             </Typography>
           </Box>
         </Stack>
@@ -1318,7 +1344,7 @@ export default function AdminDashboard() {
             <SectionCard
               icon={<PeopleOutline sx={{ fontSize: 18 }} />}
               title="Users & Accounts"
-              subtitle="Admin-managed signup, password resets, position/HOD changes, and soft deactivation"
+              subtitle="Admin-managed signup, password resets, position/HOD/Principal changes, and soft deactivation"
               action={
                 <Button
                   size="small"
@@ -1501,7 +1527,7 @@ export default function AdminDashboard() {
             <SectionCard
               icon={<BadgeOutlined sx={{ fontSize: 18 }} />}
               title="Positions & Privilege Matrix"
-              subtitle="Define academic or administrative positions, headcount limits per department, and approval/admin privileges"
+              subtitle="Define academic or administrative positions, department or organization headcount limits, and privileges"
               action={
                 <Stack direction="row" spacing={1}>
                   <Button size="small" variant="outlined" startIcon={<AutoAwesome sx={{ fontSize: '15px !important' }} />} onClick={seedDefaultPositions} disabled={busy}>
@@ -1517,7 +1543,7 @@ export default function AdminDashboard() {
                 <Box sx={{ p: 4, border: '1px dashed', borderColor: 'divider', borderRadius: 2, textAlign: 'center' }}>
                   <Typography sx={{ fontSize: '0.88rem', fontWeight: 600, mb: 0.5 }}>No positions configured yet</Typography>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-                    Click &ldquo;Seed Defaults&rdquo; to add Admin, HOD, Acting HOD, Senior/Associate/Assistant Professor, Faculty, and Staff.
+                    Click &ldquo;Seed Defaults&rdquo; to add Admin, Principal, Acting Principal, HOD, Acting HOD, Professor, and Lecturer.
                   </Typography>
                 </Box>
               ) : (
@@ -1527,7 +1553,7 @@ export default function AdminDashboard() {
                       <TableRow>
                         <TableCell>Position</TableCell>
                         <TableCell>Hierarchy</TableCell>
-                        <TableCell>Limit / Dept</TableCell>
+                        <TableCell>Limit / Scope</TableCell>
                         <TableCell>Privileges</TableCell>
                         <TableCell align="right">Active Users</TableCell>
                         <TableCell align="right">Actions</TableCell>
@@ -1547,7 +1573,7 @@ export default function AdminDashboard() {
                             {pos.maxPerDepartment != null ? (
                               <Chip
                                 size="small"
-                                label={`${pos.maxPerDepartment} / dept`}
+                                label={`${pos.maxPerDepartment} / ${pos.limitScope === 'organization' ? 'org' : 'dept'}`}
                                 variant="outlined"
                                 sx={{ height: 20, fontSize: '0.66rem', fontWeight: 600 }}
                               />
@@ -1871,7 +1897,7 @@ export default function AdminDashboard() {
             <SectionCard
               icon={<HistoryOutlined sx={{ fontSize: 18 }} />}
               title="Audit Log"
-              subtitle="Track user changes, password resets, HOD replacements, and meeting deletions"
+              subtitle="Track user changes, password resets, HOD/Principal replacements, and meeting deletions"
             >
               {auditLogs.length === 0 ? (
                 <Typography variant="caption" color="text.secondary">No audit entries yet.</Typography>
@@ -2293,20 +2319,25 @@ export default function AdminDashboard() {
         </DialogActions>
       </Dialog>
 
-      {/* --- HOD CONFLICT CONFIRMATION DIALOG --- */}
+      {/* --- HOD / PRINCIPAL CONFLICT CONFIRMATION DIALOG --- */}
       <Dialog open={hodConflict.open} onClose={() => !busy && setHodConflict((p) => ({ ...p, open: false }))} maxWidth="xs" fullWidth>
         <DialogTitle component="div" sx={{ px: 2.5, py: 1.5, borderBottom: '1px solid', borderColor: 'divider', bgcolor: alpha(theme.palette.warning.main, isDark ? 0.1 : 0.05), display: 'flex', alignItems: 'center', gap: 1 }}>
           <WarningAmberOutlined sx={{ fontSize: 20, color: 'warning.main' }} />
-          <Typography sx={{ fontSize: '0.96rem', fontWeight: 700 }}>Department Already Has an HOD</Typography>
+          <Typography sx={{ fontSize: '0.96rem', fontWeight: 700 }}>
+            {isPrincipalConflict ? 'Organization Already Has a Principal' : 'Department Already Has an HOD'}
+          </Typography>
         </DialogTitle>
         <DialogContent sx={{ px: 2.5, pt: '20px !important', pb: 2 }}>
           <Stack spacing={1.5}>
             <Alert severity="warning" sx={{ fontSize: '0.79rem', py: 0.4 }}>
-              <strong>{hodConflict.info?.department?.name}</strong> currently has{' '}
-              <strong>{getFullName(hodConflict.info?.currentHod)}</strong> as HOD. Are you sure you want to replace them?
+              <strong>{isPrincipalConflict ? 'Organization' : hodConflict.info?.department?.name}</strong> currently has{' '}
+              <strong>{getFullName(hodConflict.info?.currentHod)}</strong> as{' '}
+              <strong>{isPrincipalConflict ? 'Principal' : 'HOD'}</strong>. Are you sure you want to replace them?
             </Alert>
             <Box>
-              <Typography sx={FIELD_LABEL_SX}>Move previous HOD to position</Typography>
+              <Typography sx={FIELD_LABEL_SX}>
+                {isPrincipalConflict ? 'Demote previous Principal to' : 'Move previous HOD to position'}
+              </Typography>
               <FormControl fullWidth size="small">
                 <Select
                   value={hodConflict.demoteToPositionId}
@@ -2314,7 +2345,11 @@ export default function AdminDashboard() {
                   sx={COMPACT_SELECT_SX}
                 >
                   {positions
-                    .filter((pos) => !pos.permissions?.isHodLevel)
+                    .filter((pos) =>
+                      isPrincipalConflict
+                        ? !/^principal$/i.test(String(pos.name || '').trim())
+                        : !pos.permissions?.isHodLevel
+                    )
                     .map((pos) => <MenuItem key={pos._id} value={pos._id}>{pos.name}</MenuItem>)}
                 </Select>
               </FormControl>
@@ -2327,7 +2362,13 @@ export default function AdminDashboard() {
                   onChange={(e) => setHodConflict((p) => ({ ...p, reassignPendingApprovals: e.target.checked }))}
                 />
               }
-              label={<Typography sx={{ fontSize: '0.8rem' }}>Transfer pending meeting approvals to the new HOD</Typography>}
+              label={
+                <Typography sx={{ fontSize: '0.8rem' }}>
+                  {isPrincipalConflict
+                    ? 'Transfer pending meeting approvals to the new Principal'
+                    : 'Transfer pending meeting approvals to the new HOD'}
+                </Typography>
+              }
             />
           </Stack>
         </DialogContent>
@@ -2340,13 +2381,14 @@ export default function AdminDashboard() {
             disabled={busy}
             onClick={() =>
               hodConflict.retry?.({
-                confirmReplaceHod: true,
+                confirmReplaceHod: !isPrincipalConflict,
+                confirmReplacePrincipal: isPrincipalConflict,
                 demoteToPositionId: hodConflict.demoteToPositionId || null,
                 reassignPendingApprovals: hodConflict.reassignPendingApprovals
               })
             }
           >
-            Yes, Replace HOD
+            {isPrincipalConflict ? 'Yes, Replace Principal' : 'Yes, Replace HOD'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -2502,8 +2544,21 @@ export default function AdminDashboard() {
               <TextField fullWidth size="small" value={posForm.description} onChange={(e) => setPosForm((p) => ({ ...p, description: e.target.value }))} sx={COMPACT_INPUT_SX} />
             </Box>
             <Box>
+              <Typography sx={FIELD_LABEL_SX}>Limit Scope</Typography>
+              <FormControl fullWidth size="small" sx={{ mb: 1 }}>
+                <Select
+                  value={posForm.limitScope}
+                  onChange={(e) => setPosForm((p) => ({ ...p, limitScope: e.target.value }))}
+                  sx={COMPACT_SELECT_SX}
+                >
+                  <MenuItem value="department">Per Department</MenuItem>
+                  <MenuItem value="organization">Per Organization (Global)</MenuItem>
+                </Select>
+              </FormControl>
               <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
-                <Typography sx={{ ...FIELD_LABEL_SX, mb: 0 }}>Max People Per Department</Typography>
+                <Typography sx={{ ...FIELD_LABEL_SX, mb: 0 }}>
+                  {posForm.limitScope === 'organization' ? 'Max People Per Organization' : 'Max People Per Department'}
+                </Typography>
                 <FormControlLabel
                   sx={{ mr: 0 }}
                   control={

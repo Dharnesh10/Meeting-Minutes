@@ -44,8 +44,29 @@ const DEFAULT_POSITIONS = [
     description: 'Full system administration access',
     hierarchyLevel: 1,
     maxPerDepartment: null,
+    limitScope: 'organization',
     permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: false, isAdmin: true },
     isSystem: true
+  },
+  {
+    name: 'Principal',
+    code: 'PR',
+    description: 'Head of the organization (1 per organization)',
+    hierarchyLevel: 5,
+    maxPerDepartment: 1,
+    limitScope: 'organization',
+    permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: false, isAdmin: false },
+    isSystem: true
+  },
+  {
+    name: 'Acting Principal',
+    code: 'APR',
+    description: 'Temporary or demoted Principal',
+    hierarchyLevel: 8,
+    maxPerDepartment: null,
+    limitScope: 'organization',
+    permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: false, isAdmin: false },
+    isSystem: false
   },
   {
     name: 'HOD',
@@ -53,6 +74,7 @@ const DEFAULT_POSITIONS = [
     description: 'Head of Department with meeting approval authority',
     hierarchyLevel: 10,
     maxPerDepartment: 1,
+    limitScope: 'department',
     permissions: { canApproveMeetings: true, isHodLevel: true, isActingHod: false, isAdmin: false },
     isSystem: true
   },
@@ -62,6 +84,7 @@ const DEFAULT_POSITIONS = [
     description: 'Temporary or delegated Head of Department',
     hierarchyLevel: 15,
     maxPerDepartment: 1,
+    limitScope: 'department',
     permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: true, isAdmin: false },
     isSystem: false
   },
@@ -71,6 +94,7 @@ const DEFAULT_POSITIONS = [
     description: 'Professor',
     hierarchyLevel: 25,
     maxPerDepartment: null,
+    limitScope: 'department',
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -80,6 +104,7 @@ const DEFAULT_POSITIONS = [
     description: 'Associate professor',
     hierarchyLevel: 30,
     maxPerDepartment: null,
+    limitScope: 'department',
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -89,6 +114,7 @@ const DEFAULT_POSITIONS = [
     description: 'Assistant professor level 1',
     hierarchyLevel: 40,
     maxPerDepartment: null,
+    limitScope: 'department',
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -98,6 +124,7 @@ const DEFAULT_POSITIONS = [
     description: 'Assistant professor level 2',
     hierarchyLevel: 42,
     maxPerDepartment: null,
+    limitScope: 'department',
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -107,6 +134,7 @@ const DEFAULT_POSITIONS = [
     description: 'Assistant professor level 3',
     hierarchyLevel: 44,
     maxPerDepartment: null,
+    limitScope: 'department',
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -116,6 +144,7 @@ const DEFAULT_POSITIONS = [
     description: 'Lecturer / teaching faculty',
     hierarchyLevel: 55,
     maxPerDepartment: null,
+    limitScope: 'department',
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   }
@@ -133,6 +162,11 @@ function parseMaxLimit(value) {
   const num = Number(value);
   if (!Number.isFinite(num) || num < 1) return null;
   return Math.floor(num);
+}
+
+function isPrincipalPosition(posDoc, roleName = '') {
+  const n = String(posDoc?.name || roleName || '').trim().toLowerCase();
+  return n === 'principal' || (posDoc?.limitScope === 'organization' && n === 'principal');
 }
 
 async function hashPassword(plainPassword) {
@@ -282,6 +316,61 @@ async function demotePreviousHod({
   };
 }
 
+async function demotePreviousPrincipal({
+  previousPrincipalId,
+  newPrincipalId,
+  demoteToPositionId,
+  reassignPendingApprovals,
+  adminUser
+}) {
+  const Meeting = getMeetingModel();
+  const prevPrincipal = await User.findById(previousPrincipalId);
+  if (!prevPrincipal || String(prevPrincipal._id) === String(newPrincipalId)) return null;
+
+  let fallbackPos = null;
+  if (isValidObjectId(demoteToPositionId)) {
+    fallbackPos = await Position.findById(demoteToPositionId);
+  }
+  if (!fallbackPos) {
+    fallbackPos = await Position.findOne({ name: /^acting principal$/i, isActive: true });
+  }
+  if (!fallbackPos) {
+    fallbackPos = await Position.create({
+      name: 'Acting Principal',
+      code: 'APR',
+      description: 'Temporary or demoted Principal',
+      hierarchyLevel: 8,
+      maxPerDepartment: null,
+      limitScope: 'organization',
+      permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: false, isAdmin: false },
+      isSystem: false
+    });
+  }
+
+  prevPrincipal.position = fallbackPos._id;
+  prevPrincipal.role = fallbackPos.name;
+  prevPrincipal.isAdmin = Boolean(fallbackPos.permissions?.isAdmin);
+  prevPrincipal.canApproveMeetings = userHoldsEffectiveApproval(prevPrincipal, fallbackPos);
+  prevPrincipal.tokenVersion = (prevPrincipal.tokenVersion || 0) + 1;
+  await prevPrincipal.save();
+
+  let reassignedCount = 0;
+  if (reassignPendingApprovals && Meeting && newPrincipalId) {
+    const res = await Meeting.updateMany(
+      { status: 'pending_approval', approver: prevPrincipal._id },
+      { $set: { approver: newPrincipalId } }
+    );
+    reassignedCount = res.modifiedCount || 0;
+  }
+
+  return {
+    previousPrincipalName: `${prevPrincipal.firstName || ''} ${prevPrincipal.lastName || ''}`.trim(),
+    movedTo: prevPrincipal.role,
+    reassignedCount,
+    changedBy: adminUser?._id
+  };
+}
+
 // Protect all /api/admin endpoints
 router.use(requireAuth, requireAdmin);
 
@@ -377,7 +466,6 @@ router.get('/positions', async (req, res) => {
   try {
     let positions = await Position.find({}).sort({ hierarchyLevel: 1, name: 1 }).lean();
 
-    // Auto-seed defaults on first load if no Position docs exist yet
     if (positions.length === 0) {
       for (const def of DEFAULT_POSITIONS) {
         await Position.updateOne(
@@ -401,8 +489,9 @@ router.get('/positions', async (req, res) => {
         description: 'Existing user role (not yet in Position collection)',
         hierarchyLevel: 90 + idx,
         maxPerDepartment: null,
+        limitScope: /^principal$/i.test(roleName) ? 'organization' : 'department',
         permissions: {
-          canApproveMeetings: /^(hod|admin)$/i.test(roleName),
+          canApproveMeetings: /^(hod|admin|principal|acting principal)$/i.test(roleName),
           isHodLevel: /^hod$/i.test(roleName),
           isActingHod: /acting hod/i.test(roleName),
           isAdmin: /^admin$/i.test(roleName)
@@ -450,7 +539,8 @@ router.post('/positions/seed-defaults', async (req, res) => {
 
 router.post('/positions', async (req, res) => {
   try {
-    const { name, code, description, hierarchyLevel, maxPerDepartment, permissions } = req.body;
+    const { name, code, description, hierarchyLevel, maxPerDepartment, limitScope, permissions } =
+      req.body;
     const trimmedName = String(name || '').trim();
     if (!trimmedName) {
       return res.status(400).json({ message: 'Position name is required' });
@@ -467,6 +557,7 @@ router.post('/positions', async (req, res) => {
       description: String(description || '').trim(),
       hierarchyLevel: Number.isFinite(Number(hierarchyLevel)) ? Number(hierarchyLevel) : 50,
       maxPerDepartment: parseMaxLimit(maxPerDepartment),
+      limitScope: limitScope === 'organization' ? 'organization' : 'department',
       permissions: {
         canApproveMeetings: Boolean(
           permissions?.canApproveMeetings || permissions?.isHodLevel || permissions?.isActingHod
@@ -491,8 +582,16 @@ router.patch('/positions/:id', async (req, res) => {
     if (!pos) return res.status(404).json({ message: 'Position not found' });
 
     const oldName = pos.name;
-    const { name, code, description, hierarchyLevel, maxPerDepartment, permissions, isActive } =
-      req.body;
+    const {
+      name,
+      code,
+      description,
+      hierarchyLevel,
+      maxPerDepartment,
+      limitScope,
+      permissions,
+      isActive
+    } = req.body;
 
     if (typeof name === 'string' && name.trim()) {
       const duplicate = await Position.findOne({
@@ -511,6 +610,9 @@ router.patch('/positions/:id', async (req, res) => {
     }
     if (maxPerDepartment !== undefined) {
       pos.maxPerDepartment = parseMaxLimit(maxPerDepartment);
+    }
+    if (limitScope === 'organization' || limitScope === 'department') {
+      pos.limitScope = limitScope;
     }
     if (typeof isActive === 'boolean') pos.isActive = isActive;
 
@@ -814,7 +916,7 @@ router.get('/users', async (req, res) => {
     const users = await User.find(filter)
       .select('-passwordHash')
       .populate('department', 'name code hod actingHod actingHodUntil')
-      .populate('position', 'name code permissions hierarchyLevel maxPerDepartment')
+      .populate('position', 'name code permissions hierarchyLevel maxPerDepartment limitScope')
       .populate('actingHodDepartment', 'name code')
       .sort({ isActive: -1, createdAt: -1 })
       .lean();
@@ -842,6 +944,7 @@ router.post('/users', async (req, res) => {
       role,
       phone,
       confirmReplaceHod = false,
+      confirmReplacePrincipal = false,
       demoteToPositionId = null,
       reassignPendingApprovals = true
     } = req.body;
@@ -895,6 +998,7 @@ router.post('/users', async (req, res) => {
     }
 
     const isPromotingToHod = Boolean(posDoc?.permissions?.isHodLevel);
+    const isPromotingToPrincipal = isPrincipalPosition(posDoc, role);
 
     const existingHod =
       isPromotingToHod && deptDoc.hod && deptDoc.hod.isActive !== false ? deptDoc.hod : null;
@@ -907,17 +1011,38 @@ router.post('/users', async (req, res) => {
       });
     }
 
-    // Enforce custom maxPerDepartment limit (for non-HOD positions; HOD replacement handled above)
-    if (!isPromotingToHod && posDoc && posDoc.maxPerDepartment != null) {
-      const existingCount = await User.countDocuments({
-        isActive: { $ne: false },
-        department: deptDoc._id,
-        position: posDoc._id
+    // Organization-wide Principal check (ignores department)
+    const existingPrincipal = isPromotingToPrincipal
+      ? await User.findOne({
+          isActive: { $ne: false },
+          $or: [
+            ...(posDoc?._id ? [{ position: posDoc._id }] : []),
+            { role: /^principal$/i }
+          ]
+        }).select('firstName lastName email facultyId role department')
+      : null;
+
+    if (existingPrincipal && !confirmReplacePrincipal) {
+      return res.status(409).json({
+        code: 'PRINCIPAL_EXISTS',
+        message: `Organization already has a Principal (${existingPrincipal.firstName} ${existingPrincipal.lastName}). Confirm to demote them to Acting Principal.`,
+        currentPrincipal: existingPrincipal
       });
+    }
+
+    // Enforce custom maxPerDepartment / org limit for other positions
+    if (!isPromotingToHod && !isPromotingToPrincipal && posDoc && posDoc.maxPerDepartment != null) {
+      const limitFilter = {
+        isActive: { $ne: false },
+        position: posDoc._id,
+        ...(posDoc.limitScope === 'organization' ? {} : { department: deptDoc._id })
+      };
+      const existingCount = await User.countDocuments(limitFilter);
       if (existingCount >= posDoc.maxPerDepartment) {
+        const scopeLabel = posDoc.limitScope === 'organization' ? 'organization' : deptDoc.name;
         return res.status(409).json({
           code: 'POSITION_LIMIT_REACHED',
-          message: `"${posDoc.name}" limit reached for ${deptDoc.name} (${posDoc.maxPerDepartment} per department).`
+          message: `"${posDoc.name}" limit reached for ${scopeLabel} (${posDoc.maxPerDepartment} max).`
         });
       }
     }
@@ -938,6 +1063,7 @@ router.post('/users', async (req, res) => {
       canApproveMeetings: Boolean(
         posDoc?.permissions?.canApproveMeetings ||
         posDoc?.permissions?.isHodLevel ||
+        isPromotingToPrincipal ||
         effectiveRole.toLowerCase() === 'hod'
       ),
       isActive: true,
@@ -959,18 +1085,30 @@ router.post('/users', async (req, res) => {
       await deptDoc.save();
     }
 
+    let principalDemotionSummary = null;
+    if (isPromotingToPrincipal && existingPrincipal) {
+      principalDemotionSummary = await demotePreviousPrincipal({
+        previousPrincipalId: existingPrincipal._id,
+        newPrincipalId: newUser._id,
+        demoteToPositionId,
+        reassignPendingApprovals,
+        adminUser: req.user
+      });
+    }
+
     await writeAudit(
       req,
-      'CREATE_USER',
+      existingPrincipal ? 'REPLACE_PRINCIPAL_AND_CREATE_USER' : 'CREATE_USER',
       'user',
       newUser._id,
-      `Created user ${cleanFirst} ${cleanLast} (${cleanEmail}) as ${effectiveRole}`
+      `Created user ${cleanFirst} ${cleanLast} (${cleanEmail}) as ${effectiveRole}`,
+      principalDemotionSummary || {}
     );
 
     const safeUser = await User.findById(newUser._id)
       .select('-passwordHash')
       .populate('department', 'name code')
-      .populate('position', 'name code permissions maxPerDepartment')
+      .populate('position', 'name code permissions maxPerDepartment limitScope')
       .lean();
 
     res.status(201).json(safeUser);
@@ -983,7 +1121,7 @@ router.post('/users', async (req, res) => {
   }
 });
 
-// Edit user (name, email, facultyId, department, position + HOD replacement & limit enforcement)
+// Edit user (name, email, facultyId, department, position + HOD/Principal replacement & limit enforcement)
 router.patch('/users/:id', async (req, res) => {
   const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
   const cleanFacultyId = String(req.body?.facultyId || '').trim().toUpperCase();
@@ -999,7 +1137,9 @@ router.patch('/users/:id', async (req, res) => {
       phone,
       departmentId,
       positionId,
+      role,
       confirmReplaceHod = false,
+      confirmReplacePrincipal = false,
       demoteToPositionId = null,
       reassignPendingApprovals = true
     } = req.body;
@@ -1015,6 +1155,8 @@ router.patch('/users/:id', async (req, res) => {
         : user.position;
 
     const willBeHod = Boolean(targetPos?.permissions?.isHodLevel);
+    const willBePrincipal = isPrincipalPosition(targetPos, role || user.role);
+
     if (willBeHod && !targetDept) {
       return res.status(400).json({ message: 'Select a department when assigning the HOD position' });
     }
@@ -1036,18 +1178,47 @@ router.patch('/users/:id', async (req, res) => {
       });
     }
 
-    // Enforce custom maxPerDepartment limit when moving into a capped position/department
-    if (!willBeHod && targetPos && targetDept && targetPos.maxPerDepartment != null) {
-      const existingCount = await User.countDocuments({
+    // Organization-wide Principal check (ignores department)
+    const existingPrincipal = willBePrincipal
+      ? await User.findOne({
+          _id: { $ne: user._id },
+          isActive: { $ne: false },
+          $or: [
+            ...(targetPos?._id ? [{ position: targetPos._id }] : []),
+            { role: /^principal$/i }
+          ]
+        }).select('firstName lastName email facultyId role department')
+      : null;
+
+    if (existingPrincipal && !confirmReplacePrincipal) {
+      return res.status(409).json({
+        code: 'PRINCIPAL_EXISTS',
+        message: `Organization already has a Principal (${existingPrincipal.firstName} ${existingPrincipal.lastName}). Confirm to demote them to Acting Principal.`,
+        currentPrincipal: existingPrincipal
+      });
+    }
+
+    // Enforce custom maxPerDepartment / org limit when moving into a capped position
+    if (!willBeHod && !willBePrincipal && targetPos && targetPos.maxPerDepartment != null) {
+      const limitFilter = {
         _id: { $ne: user._id },
         isActive: { $ne: false },
-        department: targetDept._id,
-        position: targetPos._id
-      });
+        position: targetPos._id,
+        ...(targetPos.limitScope === 'organization'
+          ? {}
+          : targetDept
+            ? { department: targetDept._id }
+            : {})
+      };
+      const existingCount = await User.countDocuments(limitFilter);
       if (existingCount >= targetPos.maxPerDepartment) {
+        const scopeLabel =
+          targetPos.limitScope === 'organization'
+            ? 'organization'
+            : targetDept?.name || 'department';
         return res.status(409).json({
           code: 'POSITION_LIMIT_REACHED',
-          message: `"${targetPos.name}" limit reached for ${targetDept.name} (${targetPos.maxPerDepartment} per department).`
+          message: `"${targetPos.name}" limit reached for ${scopeLabel} (${targetPos.maxPerDepartment} max).`
         });
       }
     }
@@ -1125,21 +1296,37 @@ router.patch('/users/:id', async (req, res) => {
       await targetDept.save();
     }
 
-    user.canApproveMeetings = userHoldsEffectiveApproval(user, targetPos);
+    let principalDemotionSummary = null;
+    if (willBePrincipal && existingPrincipal) {
+      principalDemotionSummary = await demotePreviousPrincipal({
+        previousPrincipalId: existingPrincipal._id,
+        newPrincipalId: user._id,
+        demoteToPositionId,
+        reassignPendingApprovals,
+        adminUser: req.user
+      });
+    }
+
+    user.canApproveMeetings = userHoldsEffectiveApproval(user, targetPos) || willBePrincipal;
     await user.save();
 
     await writeAudit(
       req,
-      existingHod ? 'REPLACE_HOD_AND_UPDATE_USER' : 'UPDATE_USER',
+      existingPrincipal
+        ? 'REPLACE_PRINCIPAL_AND_UPDATE_USER'
+        : existingHod
+          ? 'REPLACE_HOD_AND_UPDATE_USER'
+          : 'UPDATE_USER',
       'user',
       user._id,
-      `Updated user ${user.firstName} ${user.lastName} (${user.role})`
+      `Updated user ${user.firstName} ${user.lastName} (${user.role})`,
+      principalDemotionSummary || {}
     );
 
     const updated = await User.findById(user._id)
       .select('-passwordHash')
       .populate('department', 'name code')
-      .populate('position', 'name code permissions maxPerDepartment')
+      .populate('position', 'name code permissions maxPerDepartment limitScope')
       .populate('actingHodDepartment', 'name code')
       .lean();
 
@@ -1185,7 +1372,7 @@ router.patch('/users/:id/profile', async (req, res) => {
     )
       .select('-passwordHash')
       .populate('department', 'name code fullName')
-      .populate('position', 'name code hierarchyLevel permissions maxPerDepartment')
+      .populate('position', 'name code hierarchyLevel permissions maxPerDepartment limitScope')
       .lean();
 
     if (!user) return res.status(404).json({ message: 'User not found' });
@@ -1319,7 +1506,7 @@ router.post('/users/:id/acting-hod', async (req, res) => {
   }
 });
 
-// Soft-delete / Deactivate user (keeps historical meetings, minutes, attendance & chat transcripts)
+// Soft-delete / Deactivate user
 router.post('/users/:id/deactivate', async (req, res) => {
   try {
     if (String(req.params.id) === String(req.user._id)) {
@@ -1426,7 +1613,8 @@ router.post('/users/:id/restore', async (req, res) => {
       user.position?.permissions?.canApproveMeetings ||
       user.position?.permissions?.isHodLevel ||
       user.role === 'HOD' ||
-      user.role === 'Admin'
+      user.role === 'Admin' ||
+      /^principal$/i.test(user.role || '')
     );
     await user.save();
 

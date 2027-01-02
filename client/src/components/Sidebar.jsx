@@ -251,14 +251,17 @@ export default function Sidebar({ open, setOpen }) {
           text: 'Completed',
           icon: <CheckCircle sx={{ fontSize: 16 }} />,
           path: '/my-meetings/completed'
+        },
+        { 
+          text: 'Rejected', 
+          icon: <Block sx={{ fontSize: 16 }} />, 
+          path: '/rejected-meetings' 
         }
       ]
     },
-    { text: 'Rejected', icon: <Block sx={{ fontSize: 19 }} />, path: '/rejected-meetings' },
     { text: 'Tasks', icon: <PlaylistAddCheck sx={{ fontSize: 19 }} />, path: '/tasks' },
-    { text: 'Calendar', icon: <CalendarMonth sx={{ fontSize: 19 }} />, path: '/calendar' },
-    {text: 'Work Items', icon: <AssignmentOutlined sx={{ fontSize: 19 }} />, path: '/work-items'
-},
+    {text: 'Work Items', icon: <AssignmentOutlined sx={{ fontSize: 19 }} />, path: '/work-items'},
+    { text: 'Calendar', icon: <CalendarMonth sx={{ fontSize: 19 }} />, path: '/calendar' }
   ];
 
   const handleItemClick = () => {

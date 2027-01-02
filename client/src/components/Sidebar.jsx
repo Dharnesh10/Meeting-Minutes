@@ -36,6 +36,7 @@ import {
   Schedule,
   CheckCircle,
   Close,
+  AssignmentOutlined,
   Menu as MenuIcon
 } from '@mui/icons-material';
 import API_CONFIG from '../config/api';
@@ -255,7 +256,9 @@ export default function Sidebar({ open, setOpen }) {
     },
     { text: 'Rejected', icon: <Block sx={{ fontSize: 19 }} />, path: '/rejected-meetings' },
     { text: 'Tasks', icon: <PlaylistAddCheck sx={{ fontSize: 19 }} />, path: '/tasks' },
-    { text: 'Calendar', icon: <CalendarMonth sx={{ fontSize: 19 }} />, path: '/calendar' }
+    { text: 'Calendar', icon: <CalendarMonth sx={{ fontSize: 19 }} />, path: '/calendar' },
+    {text: 'Work Items', icon: <AssignmentOutlined sx={{ fontSize: 19 }} />, path: '/work-items'
+},
   ];
 
   const handleItemClick = () => {

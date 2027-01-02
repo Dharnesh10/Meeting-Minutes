@@ -480,7 +480,7 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
             </IconButton>
           </Tooltip>
 
-          <Tooltip title="Messages">
+          {/* <Tooltip title="Messages">
             <IconButton
               size="small"
               onClick={() => navigate('/messages')}
@@ -488,7 +488,7 @@ export default function Navbar({ sidebarOpen, toggleTheme, themeMode }) {
             >
               <ChatBubbleOutline sx={{ fontSize: 17 }} />
             </IconButton>
-          </Tooltip>
+          </Tooltip> */}
 
           <Tooltip title="Notifications">
             <IconButton

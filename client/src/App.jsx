@@ -30,6 +30,7 @@ import AdminDashboard from './pages/AdminDashboard';
 import IncomingCallBanner from './components/IncomingCallBanner';
 import Profile from './pages/Profile';
 import Settings from './pages/Settings';
+import WorkItems from './pages/WorkItems';
 import './App.css';
 
 function readRole() {
@@ -211,6 +212,7 @@ function AppContent() {
               <Route path="/messages" element={<Messages />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/settings" element={<Settings />} />
+              <Route path="/work-items" element={<WorkItems />} />
               <Route
                 path="/admin"
                 element={

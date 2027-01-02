@@ -22,6 +22,7 @@ const taskRoutes = require('./routes/tasks');
 const messageRoutes = require('./routes/messages');
 const callRoutes = require('./routes/calls');
 const adminRoutes = require('./routes/admin');
+const workItemRoutes = require('./routes/workItems');
 
 // Unified auto-complete service
 const { startAutoCompleteMeetingService } = require('./services/autoCompleteMeeting');
@@ -57,6 +58,7 @@ app.use('/api/tasks', taskRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/calls', callRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/work-items', workItemRoutes);
 
 // Get current user info (live privileges + passwordHash excluded)
 app.get('/api/me', authMiddleware, async (req, res) => {

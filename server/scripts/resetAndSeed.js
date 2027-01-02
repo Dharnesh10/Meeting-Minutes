@@ -121,19 +121,19 @@ const VENUES = [
 // Each email is built as `${firstName.toLowerCase()}.${deptCode.toLowerCase()}23@bitsathy.ac.in`
 const USERS_SEED = [
   { firstName: 'Admin', lastName: 'User', facultyId: 'ADM001', deptCode: 'IT', positionName: 'Admin', phone: '9876543210' },
-  { firstName: 'Palanisamy', lastName: 'C', facultyId: 'PR001', deptCode: 'IT', positionName: 'Principal', phone: '9876543211' },
+  { firstName: 'Palanisamy', lastName: 'C', facultyId: 'ADM002', deptCode: 'IT', positionName: 'Principal', phone: '9876543211' },
 
   // HODs (1 per department)
-  { firstName: 'Dharnesh', lastName: 'K', facultyId: 'IT006', deptCode: 'IT', positionName: 'HOD', phone: '9876543212' },
-  { firstName: 'Sanjith', lastName: 'S', facultyId: 'CS007', deptCode: 'CS', positionName: 'HOD', phone: '9876543213' },
-  { firstName: 'Dharunkumar', lastName: 'M', facultyId: 'CB008', deptCode: 'CB', positionName: 'HOD', phone: '9876543214' },
+  { firstName: 'Dharnesh', lastName: 'K', facultyId: 'IT001', deptCode: 'IT', positionName: 'HOD', phone: '9876543212' },
+  { firstName: 'Sanjith', lastName: 'S', facultyId: 'CS001', deptCode: 'CS', positionName: 'HOD', phone: '9876543213' },
+  { firstName: 'Dharunkumar', lastName: 'M', facultyId: 'CB001', deptCode: 'CB', positionName: 'HOD', phone: '9876543214' },
   { firstName: 'Sunita', lastName: 'Reddy', facultyId: 'MA001', deptCode: 'MA', positionName: 'HOD', phone: '9876543215' },
   { firstName: 'Vikram', lastName: 'Singh', facultyId: 'PH001', deptCode: 'PH', positionName: 'HOD', phone: '9876543216' },
 
   // Faculty & Staff
-  { firstName: 'Arun', lastName: 'Kumar', facultyId: 'IT009', deptCode: 'IT', positionName: 'Professor', phone: '9876543217' },
-  { firstName: 'Priya', lastName: 'Nair', facultyId: 'CS009', deptCode: 'CS', positionName: 'Associate Professor', phone: '9876543218' },
-  { firstName: 'Karthik', lastName: 'R', facultyId: 'CB009', deptCode: 'CB', positionName: 'Lecturer', phone: '9876543219' }
+  { firstName: 'Arun', lastName: 'Kumar', facultyId: 'IT002', deptCode: 'IT', positionName: 'Professor', phone: '9876543217' },
+  { firstName: 'Priya', lastName: 'Nair', facultyId: 'CS002', deptCode: 'CS', positionName: 'Associate Professor', phone: '9876543218' },
+  { firstName: 'Karthik', lastName: 'R', facultyId: 'CB002', deptCode: 'CB', positionName: 'Lecturer', phone: '9876543219' }
 ];
 
 async function run() {

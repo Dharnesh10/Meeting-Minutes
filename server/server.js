@@ -41,7 +41,6 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
-app.options('*', cors(corsOptions));
 app.use(express.json());
 
 // Routes
@@ -130,25 +129,7 @@ mongoose
     // Start unified auto-complete service after DB is ready
     startAutoCompleteMeetingService();
 
-    // Attendance heartbeat cleanup (every 30s)
-    setInterval(async () => {
-      if (mongoose.connection.readyState !== 1) return;
-      try {
-        const staleThreshold = new Date(Date.now() - 30000);
-        await UserActivity.updateMany(
-          { isCurrentlyActive: true, lastHeartbeat: { $lt: staleThreshold } },
-          { $set: { isCurrentlyActive: false } }
-        );
-      } catch (err) {
-        console.error('Stale cleanup error:', err);
-      }
-    }, 30000);
-  })
-  .catch((err) => {
-    console.error('❌ MongoDB connection error:', err);
-  });
-
-  // Attendance heartbeat cleanup (every 30s)
+    // Attendance & presence heartbeat cleanup (every 30s)
     setInterval(async () => {
       if (mongoose.connection.readyState !== 1) return;
       try {
@@ -188,10 +169,14 @@ mongoose
         console.error('Stale cleanup error:', err);
       }
     }, 30000);
+  })
+  .catch((err) => {
+    console.error('❌ MongoDB connection error:', err);
+  });
 
 app.listen(PORT, () => {
   console.log(`🚀 Server running on port ${PORT}`);
-  console.log('⏱️  Auto-cleanup running every 60 seconds');
+  console.log('⏱️  Auto-cleanup running every 30 seconds');
 });
 
 module.exports = app;

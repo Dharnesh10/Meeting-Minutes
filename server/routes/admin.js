@@ -166,7 +166,13 @@ function parseMaxLimit(value) {
 
 function isPrincipalPosition(posDoc, roleName = '') {
   const n = String(posDoc?.name || roleName || '').trim().toLowerCase();
-  return n === 'principal' || (posDoc?.limitScope === 'organization' && n === 'principal');
+  return n === 'principal';
+}
+
+function isUserCurrentlyHod(userDoc) {
+  if (!userDoc || userDoc.isActive === false) return false;
+  if (userDoc.position?.permissions?.isHodLevel) return true;
+  return /^hod$/i.test(String(userDoc.role || '').trim());
 }
 
 async function hashPassword(plainPassword) {
@@ -209,6 +215,7 @@ function userHoldsEffectiveApproval(user, positionDoc) {
     positionDoc?.permissions?.canApproveMeetings ||
     positionDoc?.permissions?.isHodLevel ||
     positionDoc?.permissions?.isActingHod ||
+    isPrincipalPosition(positionDoc, user.role) ||
     actingActive
   );
 }
@@ -256,6 +263,23 @@ function handleUserDuplicateKeyError(res, err, fallback = {}) {
   return true;
 }
 
+async function ensureActingPrincipalPosition() {
+  let pos = await Position.findOne({ name: /^acting principal$/i, isActive: true });
+  if (!pos) {
+    pos = await Position.create({
+      name: 'Acting Principal',
+      code: 'APR',
+      description: 'Temporary or demoted Principal',
+      hierarchyLevel: 8,
+      maxPerDepartment: null,
+      limitScope: 'organization',
+      permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: false, isAdmin: false },
+      isSystem: false
+    });
+  }
+  return pos;
+}
+
 async function demotePreviousHod({
   previousHodId,
   newHodId,
@@ -265,6 +289,7 @@ async function demotePreviousHod({
   adminUser
 }) {
   const Meeting = getMeetingModel();
+  const Department = getDepartmentModel();
   const prevHod = await User.findById(previousHodId);
   if (!prevHod || String(prevHod._id) === String(newHodId)) return null;
 
@@ -272,9 +297,9 @@ async function demotePreviousHod({
   if (isValidObjectId(demoteToPositionId)) {
     fallbackPos = await Position.findById(demoteToPositionId);
   }
-  if (!fallbackPos) {
+  if (!fallbackPos || fallbackPos.permissions?.isHodLevel) {
     fallbackPos =
-      (await Position.findOne({ name: /professor/i })) ||
+      (await Position.findOne({ name: /professor/i, 'permissions.isHodLevel': { $ne: true } })) ||
       (await Position.findOne({
         'permissions.isHodLevel': false,
         'permissions.isAdmin': false,
@@ -294,6 +319,9 @@ async function demotePreviousHod({
 
   prevHod.tokenVersion = (prevHod.tokenVersion || 0) + 1;
   await prevHod.save();
+
+  // Always clear stale HOD pointers referencing prevHod across all departments
+  await Department.updateMany({ hod: prevHod._id }, { $set: { hod: null } });
 
   let reassignedCount = 0;
   if (reassignPendingApprovals && Meeting && newHodId) {
@@ -324,6 +352,7 @@ async function demotePreviousPrincipal({
   adminUser
 }) {
   const Meeting = getMeetingModel();
+  const Department = getDepartmentModel();
   const prevPrincipal = await User.findById(previousPrincipalId);
   if (!prevPrincipal || String(prevPrincipal._id) === String(newPrincipalId)) return null;
 
@@ -331,20 +360,31 @@ async function demotePreviousPrincipal({
   if (isValidObjectId(demoteToPositionId)) {
     fallbackPos = await Position.findById(demoteToPositionId);
   }
-  if (!fallbackPos) {
-    fallbackPos = await Position.findOne({ name: /^acting principal$/i, isActive: true });
+  if (!fallbackPos || isPrincipalPosition(fallbackPos)) {
+    fallbackPos = await ensureActingPrincipalPosition();
   }
-  if (!fallbackPos) {
-    fallbackPos = await Position.create({
-      name: 'Acting Principal',
-      code: 'APR',
-      description: 'Temporary or demoted Principal',
-      hierarchyLevel: 8,
-      maxPerDepartment: null,
-      limitScope: 'organization',
-      permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: false, isAdmin: false },
-      isSystem: false
-    });
+
+  // Edge case: Never allow demoting an old Principal into HOD if their department
+  // already has another active HOD. Fall back to Acting Principal cleanly.
+  if (fallbackPos.permissions?.isHodLevel && prevPrincipal.department) {
+    const dept = await Department.findById(prevPrincipal.department).populate(
+      'hod',
+      'firstName lastName isActive'
+    );
+    const otherActiveHod =
+      dept?.hod &&
+      dept.hod.isActive !== false &&
+      String(dept.hod._id) !== String(prevPrincipal._id);
+
+    if (otherActiveHod) {
+      fallbackPos = await ensureActingPrincipalPosition();
+    } else if (dept) {
+      dept.hod = prevPrincipal._id;
+      await dept.save();
+    }
+  } else {
+    // If NOT moving into a valid HOD seat, clear any stale dept.hod references
+    await Department.updateMany({ hod: prevPrincipal._id }, { $set: { hod: null } });
   }
 
   prevPrincipal.position = fallbackPos._id;
@@ -402,7 +442,11 @@ router.get('/overview', async (req, res) => {
       User.countDocuments({ isActive: false }),
       Position.countDocuments({ isActive: true }),
       Department.find({})
-        .populate('hod', 'firstName lastName email facultyId isActive')
+        .populate({
+          path: 'hod',
+          select: 'firstName lastName email facultyId role position isActive',
+          populate: { path: 'position', select: 'name permissions' }
+        })
         .populate('actingHod', 'firstName lastName email facultyId isActive')
         .sort({ name: 1 })
         .lean(),
@@ -425,13 +469,23 @@ router.get('/overview', async (req, res) => {
           Meeting.countDocuments({ departments: dept._id }),
           Meeting.countDocuments({ departments: dept._id, status: 'pending_approval' })
         ]);
+        const validHod = dept.hod && isUserCurrentlyHod(dept.hod) ? dept.hod : null;
         const activeActing = isActingActiveForDept(dept) ? dept.actingHod : null;
+
+        // Self-heal stale dept.hod in DB if the referenced user is no longer an HOD
+        if (dept.hod && !validHod) {
+          Department.updateOne({ _id: dept._id, hod: dept.hod._id }, { $set: { hod: null } }).catch(
+            () => {}
+          );
+        }
+
         return {
           ...dept,
+          hod: validHod,
           memberCount,
           meetingCount,
           pendingApprovals: deptPending,
-          hasActiveHod: Boolean(dept.hod && dept.hod.isActive !== false),
+          hasActiveHod: Boolean(validHod),
           hasActiveActingHod: Boolean(activeActing && activeActing.isActive !== false)
         };
       })
@@ -689,7 +743,11 @@ router.get('/departments', async (req, res) => {
     const Meeting = getMeetingModel();
 
     const depts = await Department.find({})
-      .populate('hod', 'firstName lastName email facultyId role isActive')
+      .populate({
+        path: 'hod',
+        select: 'firstName lastName email facultyId role position isActive',
+        populate: { path: 'position', select: 'name permissions' }
+      })
       .populate('actingHod', 'firstName lastName email facultyId role isActive')
       .sort({ name: 1 })
       .lean();
@@ -701,7 +759,8 @@ router.get('/departments', async (req, res) => {
           Meeting.countDocuments({ departments: d._id }),
           Meeting.countDocuments({ departments: d._id, status: 'pending_approval' })
         ]);
-        return { ...d, userCount, meetingCount, pendingApprovals };
+        const validHod = d.hod && isUserCurrentlyHod(d.hod) ? d.hod : null;
+        return { ...d, hod: validHod, userCount, meetingCount, pendingApprovals };
       })
     );
 
@@ -846,6 +905,12 @@ router.post('/departments/:id/set-hod', async (req, res) => {
         adminUser: req.user
       });
     }
+
+    // Clear newHod from any previous department's hod slot
+    await Department.updateMany(
+      { _id: { $ne: dept._id }, hod: newHod._id },
+      { $set: { hod: null } }
+    );
 
     const hodPos = await Position.findOne({ 'permissions.isHodLevel': true, isActive: true }).sort({
       hierarchyLevel: 1
@@ -1011,7 +1076,6 @@ router.post('/users', async (req, res) => {
       });
     }
 
-    // Organization-wide Principal check (ignores department)
     const existingPrincipal = isPromotingToPrincipal
       ? await User.findOne({
           isActive: { $ne: false },
@@ -1030,7 +1094,6 @@ router.post('/users', async (req, res) => {
       });
     }
 
-    // Enforce custom maxPerDepartment / org limit for other positions
     if (!isPromotingToHod && !isPromotingToPrincipal && posDoc && posDoc.maxPerDepartment != null) {
       const limitFilter = {
         isActive: { $ne: false },
@@ -1178,7 +1241,6 @@ router.patch('/users/:id', async (req, res) => {
       });
     }
 
-    // Organization-wide Principal check (ignores department)
     const existingPrincipal = willBePrincipal
       ? await User.findOne({
           _id: { $ne: user._id },
@@ -1198,7 +1260,6 @@ router.patch('/users/:id', async (req, res) => {
       });
     }
 
-    // Enforce custom maxPerDepartment / org limit when moving into a capped position
     if (!willBeHod && !willBePrincipal && targetPos && targetPos.maxPerDepartment != null) {
       const limitFilter = {
         _id: { $ne: user._id },
@@ -1250,11 +1311,6 @@ router.patch('/users/:id', async (req, res) => {
       user.facultyId = cleanFacultyId;
     }
 
-    const prevDeptId = user.department ? String(user.department) : '';
-    const wasHodOfPrevDept = prevDeptId
-      ? await Department.findOne({ _id: prevDeptId, hod: user._id })
-      : null;
-
     if (typeof firstName === 'string' && firstName.trim()) user.firstName = firstName.trim();
     if (typeof lastName === 'string' && lastName.trim()) user.lastName = lastName.trim();
     if (typeof phone === 'string') user.phone = phone.trim();
@@ -1269,9 +1325,14 @@ router.patch('/users/:id', async (req, res) => {
       user.isAdmin = Boolean(targetPos.permissions?.isAdmin);
     }
 
-    if (wasHodOfPrevDept && (!willBeHod || String(targetDept?._id) !== String(wasHodOfPrevDept._id))) {
-      wasHodOfPrevDept.hod = null;
-      await wasHodOfPrevDept.save();
+    // Clear stale dept.hod pointers if user is no longer an HOD, or moved departments
+    if (!willBeHod) {
+      await Department.updateMany({ hod: user._id }, { $set: { hod: null } });
+    } else if (targetDept) {
+      await Department.updateMany(
+        { _id: { $ne: targetDept._id }, hod: user._id },
+        { $set: { hod: null } }
+      );
     }
 
     if (willBeHod && targetDept) {

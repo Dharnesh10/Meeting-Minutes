@@ -30,6 +30,11 @@ const positionSchema = new mongoose.Schema(
       isActingHod: { type: Boolean, default: false },
       isAdmin: { type: Boolean, default: false }
     },
+    maxPerDepartment: {
+      type: Number,
+      default: null, // null = N/A (unlimited people in this position)
+      min: 1
+    },
     isSystem: {
       type: Boolean,
       default: false

@@ -304,6 +304,8 @@ export default function AdminDashboard() {
   const [userStatusFilter, setUserStatusFilter] = useState('all');
   const [meetingSearch, setMeetingSearch] = useState('');
   const [meetingStatusFilter, setMeetingStatusFilter] = useState('all');
+  const [profileSearch, setProfileSearch] = useState('');
+  const [profileDeptFilter, setProfileDeptFilter] = useState('all');
 
   // Dialog states
   const [userDialog, setUserDialog] = useState({ open: false, mode: 'create', user: null });
@@ -341,7 +343,7 @@ export default function AdminDashboard() {
     info: null,
     demoteToPositionId: '',
     reassignPendingApprovals: true,
-    retry: null // () => Promise<void>
+    retry: null
   });
 
   const [posDialog, setPosDialog] = useState({ open: false, mode: 'create', position: null });
@@ -350,6 +352,8 @@ export default function AdminDashboard() {
     code: '',
     description: '',
     hierarchyLevel: 50,
+    isUnlimited: true,
+    maxPerDepartment: '',
     canApproveMeetings: false,
     isHodLevel: false,
     isActingHod: false,
@@ -402,6 +406,16 @@ export default function AdminDashboard() {
     status: 'all',
     includeRelated: true,
     confirmText: ''
+  });
+
+  const [profileDialog, setProfileDialog] = useState({ open: false, user: null });
+  const [profileForm, setProfileForm] = useState({
+    personalEmail: '',
+    phone: '',
+    dob: '',
+    statusMessage: '',
+    presence: 'available',
+    inCall: false
   });
 
   const notifySuccess = useCallback((msg) => {
@@ -512,6 +526,23 @@ export default function AdminDashboard() {
     });
   }, [meetings, meetingSearch, meetingStatusFilter]);
 
+  const filteredProfiles = useMemo(() => {
+    const q = profileSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (profileDeptFilter !== 'all' && String(u.department?._id || '') !== profileDeptFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        getFullName(u).toLowerCase().includes(q) ||
+        String(u.email || '').toLowerCase().includes(q) ||
+        String(u.personalEmail || '').toLowerCase().includes(q) ||
+        String(u.facultyId || '').toLowerCase().includes(q) ||
+        String(u.phone || '').toLowerCase().includes(q)
+      );
+    });
+  }, [users, profileSearch, profileDeptFilter]);
+
   const defaultDemotePositionId = useMemo(() => {
     const senior = positions.find((p) => /senior professor/i.test(p.name));
     if (senior) return senior._id;
@@ -549,85 +580,85 @@ export default function AdminDashboard() {
     setUserDialog({ open: true, mode: 'create', user: null });
   };
 
- const openEditUser = (u) => {
-  const userPosId = String(u.position?._id || u.position || '');
-  const userRole = String(u.role || '').trim().toLowerCase();
+  const openEditUser = (u) => {
+    const userPosId = String(u.position?._id || u.position || '');
+    const userRole = String(u.role || '').trim().toLowerCase();
 
-  const matchedPos =
-    positions.find((p) => String(p._id) === userPosId) ||
-    positions.find((p) => String(p.name || '').trim().toLowerCase() === userRole);
+    const matchedPos =
+      positions.find((p) => String(p._id) === userPosId) ||
+      positions.find((p) => String(p.name || '').trim().toLowerCase() === userRole);
 
-  setShowUserPw(false);
-  setUserForm({
-    firstName: u.firstName || '',
-    lastName: u.lastName || '',
-    email: u.email || '',
-    password: '',
-    facultyId: u.facultyId || '',
-    departmentId: String(u.department?._id || u.department || ''),
-    positionId: matchedPos ? String(matchedPos._id) : u.role ? `role:${u.role}` : ''
-  });
-  setUserDialog({ open: true, mode: 'edit', user: u });
-};
-
-const submitUser = async (hodOverride = null) => {
-  setBusy(true);
-  setError('');
-
-  const isCreate = userDialog.mode === 'create';
-  const rawPos = String(userForm.positionId || '');
-  const isLegacyRoleValue = rawPos.startsWith('role:');
-  const selectedPos = !isLegacyRoleValue
-    ? positions.find((p) => String(p._id) === rawPos)
-    : null;
-
-  const body = {
-    firstName: userForm.firstName.trim(),
-    lastName: userForm.lastName.trim(),
-    email: userForm.email.trim(),
-    facultyId: userForm.facultyId.trim(),
-    departmentId: userForm.departmentId || null,
-    ...(isLegacyRoleValue
-      ? { role: rawPos.slice(5) }
-      : {
-          positionId: rawPos || null,
-          ...(selectedPos?.name ? { role: selectedPos.name } : {})
-        }),
-    ...(isCreate ? { password: userForm.password } : {}),
-    ...(hodOverride || {})
+    setShowUserPw(false);
+    setUserForm({
+      firstName: u.firstName || '',
+      lastName: u.lastName || '',
+      email: u.email || '',
+      password: '',
+      facultyId: u.facultyId || '',
+      departmentId: String(u.department?._id || u.department || ''),
+      positionId: matchedPos ? String(matchedPos._id) : u.role ? `role:${u.role}` : ''
+    });
+    setUserDialog({ open: true, mode: 'edit', user: u });
   };
 
-  try {
-    await apiFetch(isCreate ? '/users' : `/users/${userDialog.user._id}`, {
-      method: isCreate ? 'POST' : 'PATCH',
-      body: JSON.stringify(body)
-    });
-    setUserDialog({ open: false, mode: 'create', user: null });
-    setHodConflict({
-      open: false,
-      info: null,
-      demoteToPositionId: '',
-      reassignPendingApprovals: true,
-      retry: null
-    });
-    notifySuccess(isCreate ? 'User account created.' : 'User account updated.');
-    await loadAll();
-  } catch (err) {
-    if (err.status === 409 && err.data?.code === 'HOD_EXISTS') {
-      setHodConflict({
-        open: true,
-        info: err.data,
-        demoteToPositionId: defaultDemotePositionId,
-        reassignPendingApprovals: true,
-        retry: (overridePayload) => submitUser(overridePayload)
+  const submitUser = async (hodOverride = null) => {
+    setBusy(true);
+    setError('');
+
+    const isCreate = userDialog.mode === 'create';
+    const rawPos = String(userForm.positionId || '');
+    const isLegacyRoleValue = rawPos.startsWith('role:');
+    const selectedPos = !isLegacyRoleValue
+      ? positions.find((p) => String(p._id) === rawPos)
+      : null;
+
+    const body = {
+      firstName: userForm.firstName.trim(),
+      lastName: userForm.lastName.trim(),
+      email: userForm.email.trim(),
+      facultyId: userForm.facultyId.trim(),
+      departmentId: userForm.departmentId || null,
+      ...(isLegacyRoleValue
+        ? { role: rawPos.slice(5) }
+        : {
+            positionId: rawPos || null,
+            ...(selectedPos?.name ? { role: selectedPos.name } : {})
+          }),
+      ...(isCreate ? { password: userForm.password } : {}),
+      ...(hodOverride || {})
+    };
+
+    try {
+      await apiFetch(isCreate ? '/users' : `/users/${userDialog.user._id}`, {
+        method: isCreate ? 'POST' : 'PATCH',
+        body: JSON.stringify(body)
       });
-    } else {
-      setError(err.message);
+      setUserDialog({ open: false, mode: 'create', user: null });
+      setHodConflict({
+        open: false,
+        info: null,
+        demoteToPositionId: '',
+        reassignPendingApprovals: true,
+        retry: null
+      });
+      notifySuccess(isCreate ? 'User account created.' : 'User account updated.');
+      await loadAll();
+    } catch (err) {
+      if (err.status === 409 && err.data?.code === 'HOD_EXISTS') {
+        setHodConflict({
+          open: true,
+          info: err.data,
+          demoteToPositionId: defaultDemotePositionId,
+          reassignPendingApprovals: true,
+          retry: (overridePayload) => submitUser(overridePayload)
+        });
+      } else {
+        setError(err.message);
+      }
+    } finally {
+      setBusy(false);
     }
-  } finally {
-    setBusy(false);
-  }
-};
+  };
 
   const submitPasswordReset = async () => {
     if (!pwDialog.user?._id || pwDialog.newPassword.length < 6) {
@@ -713,14 +744,56 @@ const submitUser = async (hodOverride = null) => {
     }
   };
 
+  /* ----- Profile handlers (Admin Profiles tab) ----- */
+  const openEditProfile = (u) => {
+    setProfileForm({
+      personalEmail: u.personalEmail || '',
+      phone: u.phone || '',
+      dob: toDateInput(u.dob),
+      statusMessage: u.statusMessage || '',
+      presence: u.presence || 'available',
+      inCall: Boolean(u.inCall)
+    });
+    setProfileDialog({ open: true, user: u });
+  };
+
+  const submitProfileEdit = async () => {
+    if (!profileDialog.user?._id) return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiFetch(`/users/${profileDialog.user._id}/profile`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          personalEmail: profileForm.personalEmail.trim(),
+          phone: profileForm.phone.trim(),
+          dob: profileForm.dob || null,
+          statusMessage: profileForm.statusMessage.trim(),
+          presence: profileForm.presence,
+          inCall: Boolean(profileForm.inCall)
+        })
+      });
+      setProfileDialog({ open: false, user: null });
+      notifySuccess(`Updated profile for ${getFullName(profileDialog.user)}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /* ----- Position handlers ----- */
   const openPosDialog = (pos = null) => {
     if (pos) {
+      const hasLimit = pos.maxPerDepartment !== null && pos.maxPerDepartment !== undefined;
       setPosForm({
         name: pos.name || '',
         code: pos.code || '',
         description: pos.description || '',
         hierarchyLevel: pos.hierarchyLevel ?? 50,
+        isUnlimited: !hasLimit,
+        maxPerDepartment: hasLimit ? String(pos.maxPerDepartment) : '',
         canApproveMeetings: Boolean(pos.permissions?.canApproveMeetings),
         isHodLevel: Boolean(pos.permissions?.isHodLevel),
         isActingHod: Boolean(pos.permissions?.isActingHod),
@@ -733,6 +806,8 @@ const submitUser = async (hodOverride = null) => {
         code: '',
         description: '',
         hierarchyLevel: 45,
+        isUnlimited: true,
+        maxPerDepartment: '',
         canApproveMeetings: false,
         isHodLevel: false,
         isActingHod: false,
@@ -747,6 +822,10 @@ const submitUser = async (hodOverride = null) => {
     setError('');
     try {
       const isCreate = posDialog.mode === 'create';
+      const parsedLimit = posForm.isUnlimited
+        ? null
+        : Math.max(1, Number(posForm.maxPerDepartment) || 1);
+
       await apiFetch(isCreate ? '/positions' : `/positions/${posDialog.position._id}`, {
         method: isCreate ? 'POST' : 'PATCH',
         body: JSON.stringify({
@@ -754,6 +833,7 @@ const submitUser = async (hodOverride = null) => {
           code: posForm.code,
           description: posForm.description,
           hierarchyLevel: Number(posForm.hierarchyLevel),
+          maxPerDepartment: parsedLimit,
           permissions: {
             canApproveMeetings: posForm.canApproveMeetings,
             isHodLevel: posForm.isHodLevel,
@@ -1102,6 +1182,7 @@ const submitUser = async (hodOverride = null) => {
           <Tab label={`Venues (${venues.length})`} />
           <Tab label="Audit Log" />
           <Tab label="Settings" />
+          <Tab label={`Profiles (${users.length})`} />
         </Tabs>
       </Paper>
 
@@ -1361,7 +1442,7 @@ const submitUser = async (hodOverride = null) => {
                                         setActingDialog({
                                           open: true,
                                           user: u,
-                                          enabled: !u.isActingHod ? true : true,
+                                          enabled: true,
                                           departmentId: u.actingHodDepartment?._id || u.department?._id || '',
                                           actingHodUntil: toDateInput(u.actingHodUntil)
                                         })
@@ -1420,7 +1501,7 @@ const submitUser = async (hodOverride = null) => {
             <SectionCard
               icon={<BadgeOutlined sx={{ fontSize: 18 }} />}
               title="Positions & Privilege Matrix"
-              subtitle="Define academic or administrative positions and map approval/admin privileges"
+              subtitle="Define academic or administrative positions, headcount limits per department, and approval/admin privileges"
               action={
                 <Stack direction="row" spacing={1}>
                   <Button size="small" variant="outlined" startIcon={<AutoAwesome sx={{ fontSize: '15px !important' }} />} onClick={seedDefaultPositions} disabled={busy}>
@@ -1441,11 +1522,12 @@ const submitUser = async (hodOverride = null) => {
                 </Box>
               ) : (
                 <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 1.75, overflowX: 'auto' }}>
-                  <Table size="small" sx={{ minWidth: 680 }}>
+                  <Table size="small" sx={{ minWidth: 760 }}>
                     <TableHead>
                       <TableRow>
                         <TableCell>Position</TableCell>
                         <TableCell>Hierarchy</TableCell>
+                        <TableCell>Limit / Dept</TableCell>
                         <TableCell>Privileges</TableCell>
                         <TableCell align="right">Active Users</TableCell>
                         <TableCell align="right">Actions</TableCell>
@@ -1461,6 +1543,27 @@ const submitUser = async (hodOverride = null) => {
                             </Typography>
                           </TableCell>
                           <TableCell>Level {pos.hierarchyLevel}</TableCell>
+                          <TableCell>
+                            {pos.maxPerDepartment != null ? (
+                              <Chip
+                                size="small"
+                                label={`${pos.maxPerDepartment} / dept`}
+                                variant="outlined"
+                                sx={{ height: 20, fontSize: '0.66rem', fontWeight: 600 }}
+                              />
+                            ) : (
+                              <Chip
+                                size="small"
+                                label="N/A (Unlimited)"
+                                sx={{
+                                  height: 20,
+                                  fontSize: '0.65rem',
+                                  bgcolor: alpha(theme.palette.info.main, 0.12),
+                                  color: theme.palette.info.main
+                                }}
+                              />
+                            )}
+                          </TableCell>
                           <TableCell>
                             <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
                               {pos.permissions?.isAdmin && <Chip size="small" label="Admin" color="primary" sx={{ height: 20, fontSize: '0.64rem' }} />}
@@ -1865,6 +1968,126 @@ const submitUser = async (hodOverride = null) => {
               </Stack>
             </SectionCard>
           )}
+
+          {/* TAB 8: ALL PROFILES */}
+          {tab === 8 && (
+            <SectionCard
+              icon={<PeopleOutline sx={{ fontSize: 18 }} />}
+              title="All User Profiles"
+              subtitle="View and edit personal details, contact info, status messages, and presence for every account"
+            >
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} sx={{ mb: 2 }}>
+                <TextField
+                  size="small"
+                  placeholder="Search name, work/personal email, phone, faculty ID..."
+                  value={profileSearch}
+                  onChange={(e) => setProfileSearch(e.target.value)}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <Search sx={{ fontSize: 16, color: 'text.secondary' }} />
+                      </InputAdornment>
+                    )
+                  }}
+                  sx={{ flex: 1, ...COMPACT_INPUT_SX }}
+                />
+                <FormControl size="small" sx={{ minWidth: 170 }}>
+                  <Select
+                    value={profileDeptFilter}
+                    onChange={(e) => setProfileDeptFilter(e.target.value)}
+                    sx={COMPACT_SELECT_SX}
+                    MenuProps={{ PaperProps: menuPaperProps }}
+                  >
+                    <MenuItem value="all">All Departments</MenuItem>
+                    {departments.map((d) => (
+                      <MenuItem key={d._id} value={d._id}>
+                        {d.name} ({d.code})
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Stack>
+
+              <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 1.75, overflowX: 'auto' }}>
+                <Table size="small" sx={{ minWidth: 880 }}>
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>User</TableCell>
+                      <TableCell>Contact (Personal / Phone)</TableCell>
+                      <TableCell>DOB</TableCell>
+                      <TableCell>Dept &amp; Position</TableCell>
+                      <TableCell>Presence &amp; Status</TableCell>
+                      <TableCell align="right">Edit</TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {filteredProfiles.map((u) => (
+                      <TableRow key={u._id} hover>
+                        <TableCell>
+                          <Stack direction="row" spacing={1} alignItems="center">
+                            <Avatar
+                              sx={{
+                                width: 28,
+                                height: 28,
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                bgcolor: alpha(theme.palette.primary.main, 0.14),
+                                color: 'primary.main'
+                              }}
+                            >
+                              {getInitials(u)}
+                            </Avatar>
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography sx={{ fontSize: '0.82rem', fontWeight: 600 }} noWrap>
+                                {getFullName(u)}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
+                                {u.email}{u.facultyId ? ` • ${u.facultyId}` : ''}
+                              </Typography>
+                            </Box>
+                          </Stack>
+                        </TableCell>
+                        <TableCell>
+                          <Typography sx={{ fontSize: '0.79rem' }}>{u.personalEmail || '—'}</Typography>
+                          <Typography variant="caption" color="text.secondary">{u.phone || '—'}</Typography>
+                        </TableCell>
+                        <TableCell sx={{ fontSize: '0.79rem', whiteSpace: 'nowrap' }}>
+                          {formatDateOnly(u.dob)}
+                        </TableCell>
+                        <TableCell>
+                          <Typography sx={{ fontSize: '0.79rem' }}>{u.department?.code || '—'}</Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            {u.position?.name || u.role || '—'}
+                          </Typography>
+                        </TableCell>
+                        <TableCell>
+                          <Stack spacing={0.25}>
+                            <Chip
+                              size="small"
+                              label={u.inCall ? 'Busy (In call)' : u.presence || 'offline'}
+                              sx={{ height: 20, fontSize: '0.65rem', textTransform: 'capitalize', width: 'fit-content' }}
+                            />
+                            {u.statusMessage && (
+                              <Typography variant="caption" color="text.secondary" noWrap sx={{ maxWidth: 180 }}>
+                                “{u.statusMessage}”
+                              </Typography>
+                            )}
+                          </Stack>
+                        </TableCell>
+                        <TableCell align="right">
+                          <Tooltip title="Edit profile">
+                            <IconButton size="small" onClick={() => openEditProfile(u)}>
+                              <EditOutlined sx={{ fontSize: 16 }} />
+                            </IconButton>
+                          </Tooltip>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </SectionCard>
+          )}
         </>
       )}
 
@@ -1954,6 +2177,118 @@ const submitUser = async (hodOverride = null) => {
           <Button size="small" variant="outlined" onClick={() => setUserDialog({ open: false, mode: 'create', user: null })}>Cancel</Button>
           <Button size="small" variant="contained" disabled={busy} onClick={() => submitUser(null)}>
             {busy ? 'Saving...' : userDialog.mode === 'create' ? 'Create Account' : 'Save Changes'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* --- ADMIN EDIT PROFILE DIALOG --- */}
+      <Dialog
+        open={profileDialog.open}
+        onClose={() => !busy && setProfileDialog({ open: false, user: null })}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle
+          component="div"
+          sx={{
+            px: 2.5,
+            py: 1.5,
+            borderBottom: '1px solid',
+            borderColor: 'divider',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center'
+          }}
+        >
+          <Typography sx={{ fontSize: '0.96rem', fontWeight: 700 }}>
+            Edit Profile — {getFullName(profileDialog.user)}
+          </Typography>
+          <IconButton size="small" onClick={() => setProfileDialog({ open: false, user: null })}>
+            <Close sx={{ fontSize: 17 }} />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ px: 2.5, pt: '20px !important', pb: 2 }}>
+          <Stack spacing={1.35}>
+            <Box>
+              <Typography sx={FIELD_LABEL_SX}>Personal Email</Typography>
+              <TextField
+                fullWidth
+                size="small"
+                type="email"
+                value={profileForm.personalEmail}
+                onChange={(e) => setProfileForm((p) => ({ ...p, personalEmail: e.target.value }))}
+                sx={COMPACT_INPUT_SX}
+              />
+            </Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25 }}>
+              <Box>
+                <Typography sx={FIELD_LABEL_SX}>Phone</Typography>
+                <TextField
+                  fullWidth
+                  size="small"
+                  value={profileForm.phone}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))}
+                  sx={COMPACT_INPUT_SX}
+                />
+              </Box>
+              <Box>
+                <Typography sx={FIELD_LABEL_SX}>Date of Birth</Typography>
+                <TextField
+                  fullWidth
+                  size="small"
+                  type="date"
+                  value={profileForm.dob}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, dob: e.target.value }))}
+                  sx={COMPACT_INPUT_SX}
+                />
+              </Box>
+            </Box>
+            <Box>
+              <Typography sx={FIELD_LABEL_SX}>Presence Status</Typography>
+              <FormControl fullWidth size="small">
+                <Select
+                  value={profileForm.presence}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, presence: e.target.value }))}
+                  sx={COMPACT_SELECT_SX}
+                >
+                  <MenuItem value="available">Available</MenuItem>
+                  <MenuItem value="busy">Busy</MenuItem>
+                  <MenuItem value="dnd">Do not disturb</MenuItem>
+                  <MenuItem value="brb">Be right back</MenuItem>
+                  <MenuItem value="away">Away</MenuItem>
+                  <MenuItem value="offline">Offline</MenuItem>
+                </Select>
+              </FormControl>
+            </Box>
+            <Box>
+              <Typography sx={FIELD_LABEL_SX}>Status Message</Typography>
+              <TextField
+                fullWidth
+                size="small"
+                inputProps={{ maxLength: 140 }}
+                value={profileForm.statusMessage}
+                onChange={(e) => setProfileForm((p) => ({ ...p, statusMessage: e.target.value }))}
+                sx={COMPACT_INPUT_SX}
+              />
+            </Box>
+            <FormControlLabel
+              control={
+                <Switch
+                  size="small"
+                  checked={profileForm.inCall}
+                  onChange={(e) => setProfileForm((p) => ({ ...p, inCall: e.target.checked }))}
+                />
+              }
+              label={<Typography sx={{ fontSize: '0.8rem' }}>In Call flag</Typography>}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 2.5, py: 1.35, borderTop: '1px solid', borderColor: 'divider' }}>
+          <Button size="small" variant="outlined" onClick={() => setProfileDialog({ open: false, user: null })}>
+            Cancel
+          </Button>
+          <Button size="small" variant="contained" disabled={busy} onClick={submitProfileEdit}>
+            {busy ? 'Saving...' : 'Save Profile'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -2165,6 +2500,39 @@ const submitUser = async (hodOverride = null) => {
             <Box>
               <Typography sx={FIELD_LABEL_SX}>Description</Typography>
               <TextField fullWidth size="small" value={posForm.description} onChange={(e) => setPosForm((p) => ({ ...p, description: e.target.value }))} sx={COMPACT_INPUT_SX} />
+            </Box>
+            <Box>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.5 }}>
+                <Typography sx={{ ...FIELD_LABEL_SX, mb: 0 }}>Max People Per Department</Typography>
+                <FormControlLabel
+                  sx={{ mr: 0 }}
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={posForm.isUnlimited}
+                      onChange={(e) =>
+                        setPosForm((p) => ({
+                          ...p,
+                          isUnlimited: e.target.checked,
+                          maxPerDepartment: e.target.checked ? '' : p.maxPerDepartment || '1'
+                        }))
+                      }
+                    />
+                  }
+                  label={<Typography sx={{ fontSize: '0.76rem', fontWeight: 600 }}>N/A (Unlimited)</Typography>}
+                />
+              </Stack>
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                disabled={posForm.isUnlimited}
+                placeholder={posForm.isUnlimited ? 'N/A — Unlimited people allowed' : 'e.g., 1'}
+                value={posForm.isUnlimited ? '' : posForm.maxPerDepartment}
+                onChange={(e) => setPosForm((p) => ({ ...p, maxPerDepartment: e.target.value }))}
+                inputProps={{ min: 1 }}
+                sx={COMPACT_INPUT_SX}
+              />
             </Box>
             <Divider />
             <FormControlLabel control={<Switch size="small" checked={posForm.isHodLevel} onChange={(e) => setPosForm((p) => ({ ...p, isHodLevel: e.target.checked, canApproveMeetings: e.target.checked ? true : p.canApproveMeetings }))} />} label={<Typography sx={{ fontSize: '0.8rem' }}>HOD Level (1 per department)</Typography>} />

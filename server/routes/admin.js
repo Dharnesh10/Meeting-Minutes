@@ -43,6 +43,7 @@ const DEFAULT_POSITIONS = [
     code: 'ADMIN',
     description: 'Full system administration access',
     hierarchyLevel: 1,
+    maxPerDepartment: null,
     permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: false, isAdmin: true },
     isSystem: true
   },
@@ -51,6 +52,7 @@ const DEFAULT_POSITIONS = [
     code: 'HOD',
     description: 'Head of Department with meeting approval authority',
     hierarchyLevel: 10,
+    maxPerDepartment: 1,
     permissions: { canApproveMeetings: true, isHodLevel: true, isActingHod: false, isAdmin: false },
     isSystem: true
   },
@@ -59,6 +61,7 @@ const DEFAULT_POSITIONS = [
     code: 'AHOD',
     description: 'Temporary or delegated Head of Department',
     hierarchyLevel: 15,
+    maxPerDepartment: 1,
     permissions: { canApproveMeetings: true, isHodLevel: false, isActingHod: true, isAdmin: false },
     isSystem: false
   },
@@ -67,6 +70,7 @@ const DEFAULT_POSITIONS = [
     code: 'PROF',
     description: 'Professor',
     hierarchyLevel: 25,
+    maxPerDepartment: null,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -75,6 +79,7 @@ const DEFAULT_POSITIONS = [
     code: 'ASCPROF',
     description: 'Associate professor',
     hierarchyLevel: 30,
+    maxPerDepartment: null,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -83,6 +88,7 @@ const DEFAULT_POSITIONS = [
     code: 'AP1',
     description: 'Assistant professor level 1',
     hierarchyLevel: 40,
+    maxPerDepartment: null,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -91,6 +97,7 @@ const DEFAULT_POSITIONS = [
     code: 'AP2',
     description: 'Assistant professor level 2',
     hierarchyLevel: 42,
+    maxPerDepartment: null,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -99,6 +106,7 @@ const DEFAULT_POSITIONS = [
     code: 'AP3',
     description: 'Assistant professor level 3',
     hierarchyLevel: 44,
+    maxPerDepartment: null,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   },
@@ -107,10 +115,25 @@ const DEFAULT_POSITIONS = [
     code: 'LEC',
     description: 'Lecturer / teaching faculty',
     hierarchyLevel: 55,
+    maxPerDepartment: null,
     permissions: { canApproveMeetings: false, isHodLevel: false, isActingHod: false, isAdmin: false },
     isSystem: false
   }
 ];
+
+function parseMaxLimit(value) {
+  if (
+    value === null ||
+    value === undefined ||
+    value === '' ||
+    String(value).trim().toUpperCase() === 'NA'
+  ) {
+    return null;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 1) return null;
+  return Math.floor(num);
+}
 
 async function hashPassword(plainPassword) {
   const rounds = Number(process.env.SALT) || 10;
@@ -263,8 +286,8 @@ async function demotePreviousHod({
 router.use(requireAuth, requireAdmin);
 
 /* ==========================
- * 1. OVERVIEW & GOVERNANCE
- * ========================== */
+- 1. OVERVIEW & GOVERNANCE
+- ========================== */
 router.get('/overview', async (req, res) => {
   try {
     const Department = getDepartmentModel();
@@ -348,8 +371,8 @@ router.get('/overview', async (req, res) => {
 });
 
 /* ==========================
- * 2. POSITIONS (CRUD)
- * ========================== */
+- 2. POSITIONS (CRUD)
+- ========================== */
 router.get('/positions', async (req, res) => {
   try {
     let positions = await Position.find({}).sort({ hierarchyLevel: 1, name: 1 }).lean();
@@ -377,6 +400,7 @@ router.get('/positions', async (req, res) => {
         code: '',
         description: 'Existing user role (not yet in Position collection)',
         hierarchyLevel: 90 + idx,
+        maxPerDepartment: null,
         permissions: {
           canApproveMeetings: /^(hod|admin)$/i.test(roleName),
           isHodLevel: /^hod$/i.test(roleName),
@@ -426,7 +450,7 @@ router.post('/positions/seed-defaults', async (req, res) => {
 
 router.post('/positions', async (req, res) => {
   try {
-    const { name, code, description, hierarchyLevel, permissions } = req.body;
+    const { name, code, description, hierarchyLevel, maxPerDepartment, permissions } = req.body;
     const trimmedName = String(name || '').trim();
     if (!trimmedName) {
       return res.status(400).json({ message: 'Position name is required' });
@@ -442,6 +466,7 @@ router.post('/positions', async (req, res) => {
       code: String(code || '').trim().toUpperCase(),
       description: String(description || '').trim(),
       hierarchyLevel: Number.isFinite(Number(hierarchyLevel)) ? Number(hierarchyLevel) : 50,
+      maxPerDepartment: parseMaxLimit(maxPerDepartment),
       permissions: {
         canApproveMeetings: Boolean(
           permissions?.canApproveMeetings || permissions?.isHodLevel || permissions?.isActingHod
@@ -466,7 +491,8 @@ router.patch('/positions/:id', async (req, res) => {
     if (!pos) return res.status(404).json({ message: 'Position not found' });
 
     const oldName = pos.name;
-    const { name, code, description, hierarchyLevel, permissions, isActive } = req.body;
+    const { name, code, description, hierarchyLevel, maxPerDepartment, permissions, isActive } =
+      req.body;
 
     if (typeof name === 'string' && name.trim()) {
       const duplicate = await Position.findOne({
@@ -482,6 +508,9 @@ router.patch('/positions/:id', async (req, res) => {
     if (typeof description === 'string') pos.description = description.trim();
     if (hierarchyLevel !== undefined && Number.isFinite(Number(hierarchyLevel))) {
       pos.hierarchyLevel = Number(hierarchyLevel);
+    }
+    if (maxPerDepartment !== undefined) {
+      pos.maxPerDepartment = parseMaxLimit(maxPerDepartment);
     }
     if (typeof isActive === 'boolean') pos.isActive = isActive;
 
@@ -550,8 +579,8 @@ router.delete('/positions/:id', async (req, res) => {
 });
 
 /* ==========================
- * 3. DEPARTMENTS (CRUD + HOD)
- * ========================== */
+- 3. DEPARTMENTS (CRUD + HOD)
+- ========================== */
 router.get('/departments', async (req, res) => {
   try {
     const Department = getDepartmentModel();
@@ -758,8 +787,8 @@ router.post('/departments/:id/set-hod', async (req, res) => {
 });
 
 /* ==========================
- * 4. USERS (ADMIN SIGNUP, EDIT, PASSWORD, DEACTIVATE/RESTORE, ACTING HOD)
- * ========================== */
+- 4. USERS (ADMIN SIGNUP, EDIT, PROFILE, PASSWORD, DEACTIVATE/RESTORE, ACTING HOD)
+- ========================== */
 router.get('/users', async (req, res) => {
   try {
     const { search = '', department = '', position = '', status = 'all' } = req.query;
@@ -785,7 +814,7 @@ router.get('/users', async (req, res) => {
     const users = await User.find(filter)
       .select('-passwordHash')
       .populate('department', 'name code hod actingHod actingHodUntil')
-      .populate('position', 'name code permissions hierarchyLevel')
+      .populate('position', 'name code permissions hierarchyLevel maxPerDepartment')
       .populate('actingHodDepartment', 'name code')
       .sort({ isActive: -1, createdAt: -1 })
       .lean();
@@ -878,6 +907,21 @@ router.post('/users', async (req, res) => {
       });
     }
 
+    // Enforce custom maxPerDepartment limit (for non-HOD positions; HOD replacement handled above)
+    if (!isPromotingToHod && posDoc && posDoc.maxPerDepartment != null) {
+      const existingCount = await User.countDocuments({
+        isActive: { $ne: false },
+        department: deptDoc._id,
+        position: posDoc._id
+      });
+      if (existingCount >= posDoc.maxPerDepartment) {
+        return res.status(409).json({
+          code: 'POSITION_LIMIT_REACHED',
+          message: `"${posDoc.name}" limit reached for ${deptDoc.name} (${posDoc.maxPerDepartment} per department).`
+        });
+      }
+    }
+
     const hashedPassword = await hashPassword(password);
     const effectiveRole = posDoc ? posDoc.name : String(role || 'Lecturer').trim();
     const newUser = await User.create({
@@ -926,7 +970,7 @@ router.post('/users', async (req, res) => {
     const safeUser = await User.findById(newUser._id)
       .select('-passwordHash')
       .populate('department', 'name code')
-      .populate('position', 'name code permissions')
+      .populate('position', 'name code permissions maxPerDepartment')
       .lean();
 
     res.status(201).json(safeUser);
@@ -939,7 +983,7 @@ router.post('/users', async (req, res) => {
   }
 });
 
-// Edit user (name, email, facultyId, department, position + HOD replacement workflow)
+// Edit user (name, email, facultyId, department, position + HOD replacement & limit enforcement)
 router.patch('/users/:id', async (req, res) => {
   const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
   const cleanFacultyId = String(req.body?.facultyId || '').trim().toUpperCase();
@@ -990,6 +1034,22 @@ router.patch('/users/:id', async (req, res) => {
         currentHod: existingHod,
         department: { _id: targetDept._id, name: targetDept.name, code: targetDept.code }
       });
+    }
+
+    // Enforce custom maxPerDepartment limit when moving into a capped position/department
+    if (!willBeHod && targetPos && targetDept && targetPos.maxPerDepartment != null) {
+      const existingCount = await User.countDocuments({
+        _id: { $ne: user._id },
+        isActive: { $ne: false },
+        department: targetDept._id,
+        position: targetPos._id
+      });
+      if (existingCount >= targetPos.maxPerDepartment) {
+        return res.status(409).json({
+          code: 'POSITION_LIMIT_REACHED',
+          message: `"${targetPos.name}" limit reached for ${targetDept.name} (${targetPos.maxPerDepartment} per department).`
+        });
+      }
     }
 
     if (cleanEmail && cleanEmail !== user.email) {
@@ -1079,7 +1139,7 @@ router.patch('/users/:id', async (req, res) => {
     const updated = await User.findById(user._id)
       .select('-passwordHash')
       .populate('department', 'name code')
-      .populate('position', 'name code permissions')
+      .populate('position', 'name code permissions maxPerDepartment')
       .populate('actingHodDepartment', 'name code')
       .lean();
 
@@ -1090,6 +1150,58 @@ router.patch('/users/:id', async (req, res) => {
     }
     console.error('[Admin PATCH /users/:id]', err);
     res.status(500).json({ message: err.message || 'Failed to update user' });
+  }
+});
+
+// Admin edit user profile & presence fields (Profiles tab)
+router.patch('/users/:id/profile', async (req, res) => {
+  try {
+    const { personalEmail, phone, dob, statusMessage, presence, inCall } = req.body || {};
+    const update = {};
+
+    if (personalEmail !== undefined) {
+      update.personalEmail = String(personalEmail || '').trim().toLowerCase();
+    }
+    if (phone !== undefined) {
+      update.phone = String(phone || '').trim();
+    }
+    if (dob !== undefined) {
+      update.dob = dob ? new Date(dob) : null;
+    }
+    if (statusMessage !== undefined) {
+      update.statusMessage = String(statusMessage || '').trim().slice(0, 140);
+    }
+    if (presence !== undefined) {
+      update.presence = String(presence).trim();
+    }
+    if (typeof inCall === 'boolean') {
+      update.inCall = inCall;
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { $set: update },
+      { new: true, runValidators: true }
+    )
+      .select('-passwordHash')
+      .populate('department', 'name code fullName')
+      .populate('position', 'name code hierarchyLevel permissions maxPerDepartment')
+      .lean();
+
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    await writeAudit(
+      req,
+      'ADMIN_UPDATE_PROFILE',
+      'user',
+      user._id,
+      `Updated profile fields for ${user.firstName} ${user.lastName} (${user.email})`
+    );
+
+    return res.status(200).json(user);
+  } catch (err) {
+    console.error('[Admin PATCH /users/:id/profile]', err);
+    return res.status(500).json({ message: err.message || 'Failed to update profile' });
   }
 });
 
@@ -1334,8 +1446,8 @@ router.post('/users/:id/restore', async (req, res) => {
 });
 
 /* ==========================
- * 5. VENUES / ROOMS (CRUD)
- * ========================== */
+- 5. VENUES / ROOMS (CRUD)
+- ========================== */
 router.get('/venues', async (req, res) => {
   try {
     const Venue = getVenueModel();
@@ -1396,8 +1508,8 @@ router.patch('/venues/:id', async (req, res) => {
 });
 
 /* ==========================
- * 6. MEETINGS (FULL OVERRIDE, FORCE-END, SINGLE & BULK DELETE)
- * ========================== */
+- 6. MEETINGS (FULL OVERRIDE, FORCE-END, SINGLE & BULK DELETE)
+- ========================== */
 router.get('/meetings', async (req, res) => {
   try {
     const Meeting = getMeetingModel();
@@ -1626,8 +1738,8 @@ router.delete('/meetings', async (req, res) => {
 });
 
 /* ==========================
- * 7. AUDIT LOGS & SETTINGS
- * ========================== */
+- 7. AUDIT LOGS & SETTINGS
+- ========================== */
 router.get('/audit-logs', async (req, res) => {
   try {
     const { entityType = 'all', limit = 60 } = req.query;

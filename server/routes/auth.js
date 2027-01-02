@@ -66,8 +66,8 @@ router.post('/', async (req, res) => {
 // Validation
 const validate = (data) => {
   const schema = Joi.object({
-    email: Joi.string().email().required().label('Email'),
-    password: Joi.string().required().label('Password'),
+    email: Joi.string().trim().email({ tlds: { allow: false } }).required().label('Email'),
+    password: Joi.string().required().label('Password')
   });
   return schema.validate(data);
 };

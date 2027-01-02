@@ -107,11 +107,6 @@ function toDateInput(value) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function getShortId(item) {
-  const tail = String(item?._id || '').slice(-3).toUpperCase();
-  return tail || '000';
-}
-
 function StateDot({ status, size = 8 }) {
   const meta = COLUMNS.find((c) => c.value === status) || COLUMNS[0];
   return (
@@ -455,7 +450,7 @@ export default function WorkItems() {
                 </Stack>
               </Box>
 
-              {/* "+ New item" + search button row in the "New" column (matches screenshot) */}
+              {/* "+ New item" + search button row in the "New" column */}
               {col.value === 'new' && (
                 <Box sx={{ px: 1.25, pt: 1.25, pb: 0.5 }}>
                   <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
@@ -560,7 +555,7 @@ export default function WorkItems() {
                           }
                         }}
                       >
-                        {/* Line 1: Blue book icon + ID + Title */}
+                        {/* Heading (bold) + Description (normal) */}
                         <Stack direction="row" spacing={0.75} alignItems="flex-start" sx={{ mb: 1 }}>
                           <MenuBookOutlined
                             sx={{
@@ -570,25 +565,40 @@ export default function WorkItems() {
                               flexShrink: 0
                             }}
                           />
-                          <Typography
-                            sx={{
-                              fontSize: '0.83rem',
-                              lineHeight: 1.35,
-                              color: isDark ? '#f3f4f6' : '#201f1e',
-                              wordBreak: 'break-word'
-                            }}
-                          >
-                            <Box
-                              component="span"
-                              sx={{ fontWeight: 700, mr: 0.75 }}
+                          <Box sx={{ minWidth: 0 }}>
+                            <Typography
+                              sx={{
+                                fontSize: '0.84rem',
+                                fontWeight: 700,
+                                lineHeight: 1.35,
+                                color: isDark ? '#f3f4f6' : '#201f1e',
+                                wordBreak: 'break-word'
+                              }}
                             >
-                              {getShortId(item)}
-                            </Box>
-                            {item.title}
-                          </Typography>
+                              {item.title}
+                            </Typography>
+                            {item.description && (
+                              <Typography
+                                sx={{
+                                  fontSize: '0.79rem',
+                                  fontWeight: 400,
+                                  lineHeight: 1.35,
+                                  color: isDark ? '#d1d5db' : '#4b5563',
+                                  mt: 0.35,
+                                  display: '-webkit-box',
+                                  WebkitLineClamp: 2,
+                                  WebkitBoxOrient: 'vertical',
+                                  overflow: 'hidden',
+                                  wordBreak: 'break-word'
+                                }}
+                              >
+                                {item.description}
+                              </Typography>
+                            )}
+                          </Box>
                         </Stack>
 
-                        {/* Line 2: State dot + label (and subtle owner/dept/due meta) */}
+                        {/* State dot + label (and subtle owner/dept/due meta) */}
                         <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
                           <Stack direction="row" spacing={0.75} alignItems="center">
                             <StateDot status={item.status} size={8} />
@@ -669,7 +679,9 @@ export default function WorkItems() {
             <Typography sx={{ fontSize: '0.95rem', fontWeight: 700 }}>
               {dialog.mode === 'create'
                 ? 'New work item'
-                : `${getShortId(dialog.item)} — ${dialog.readOnly ? 'View item' : 'Edit item'}`}
+                : dialog.readOnly
+                  ? 'View work item'
+                  : 'Edit work item'}
             </Typography>
           </Stack>
           <IconButton

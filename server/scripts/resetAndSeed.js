@@ -118,7 +118,7 @@ const VENUES = [
   { name: 'Auditorium', code: 'AUD', building: 'Central Block', capacity: 500, isActive: true }
 ];
 
-// Each email is automatically built as `${firstName.toLowerCase()}@bitsathy.ac.in`
+// Each email is built as `${firstName.toLowerCase()}.${deptCode.toLowerCase()}23@bitsathy.ac.in`
 const USERS_SEED = [
   { firstName: 'Admin', lastName: 'User', facultyId: 'ADM001', deptCode: 'IT', positionName: 'Admin', phone: '9876543210' },
   { firstName: 'Palanisamy', lastName: 'C', facultyId: 'PR001', deptCode: 'IT', positionName: 'Principal', phone: '9876543211' },
@@ -172,7 +172,9 @@ async function run() {
   for (const u of USERS_SEED) {
     const pos = posByName.get(u.positionName);
     const dept = deptByCode.get(u.deptCode);
-    const email = `${u.firstName.trim().toLowerCase()}@bitsathy.ac.in`;
+    const first = u.firstName.trim().toLowerCase();
+    const deptCode = u.deptCode.trim().toLowerCase();
+    const email = `${first}.${deptCode}23@bitsathy.ac.in`;
 
     const createdUser = await User.create({
       firstName: u.firstName,

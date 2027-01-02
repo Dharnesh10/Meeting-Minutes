@@ -51,8 +51,8 @@ const SHOW_TEST_ACCOUNTS_TOGGLE = true;
 
 const TEST_ACCOUNTS = [
   { role: 'Admin', email: 'admin@bitsathy.ac.in' },
-  { role: 'HOD IT', email: ' dharnesh@bitsathy.ac.in' },
-  { role: 'Faculty', email: 'arun@bitsathy.ac.in' }
+  { role: 'HOD IT', email: ' dharnesh.it23@bitsathy.ac.in' },
+  { role: 'Faculty', email: 'arun.it23@bitsathy.ac.in' }
 ];
 
 const FIELD_LABEL_SX = {

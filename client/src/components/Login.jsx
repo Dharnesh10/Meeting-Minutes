@@ -660,7 +660,7 @@ export default function Login() {
                         Test Accounts
                       </Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
-                        Password: <Box component="strong" sx={{ color: 'text.primary' }}>Password@123</Box>
+                        Password: <Box component="strong" sx={{ color: 'text.primary' }}>bitsathy06</Box>
                       </Typography>
                     </Stack>
 

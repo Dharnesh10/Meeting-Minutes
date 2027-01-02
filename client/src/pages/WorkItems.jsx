@@ -7,7 +7,6 @@ import {
   Stack,
   Button,
   IconButton,
-  Chip,
   Avatar,
   TextField,
   Select,
@@ -15,34 +14,23 @@ import {
   FormControl,
   Alert,
   Tooltip,
-  Table,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-  TableContainer,
   Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
   CircularProgress,
-  InputAdornment,
-  ToggleButtonGroup,
-  ToggleButton
+  InputAdornment
 } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import {
   Add,
-  EditOutlined,
-  DeleteOutline,
   Search,
   Refresh,
   Close,
-  AssignmentOutlined,
-  ViewListOutlined,
-  ViewKanbanOutlined,
-  FlagOutlined,
-  CalendarTodayOutlined
+  MenuBookOutlined,
+  DeleteOutline,
+  CalendarTodayOutlined,
+  FlagOutlined
 } from '@mui/icons-material';
 import { jwtDecode } from 'jwt-decode';
 import API_CONFIG from '../config/api';
@@ -57,7 +45,7 @@ const FIELD_LABEL_SX = {
 
 const COMPACT_INPUT_SX = {
   '& .MuiOutlinedInput-root': {
-    borderRadius: 1.5,
+    borderRadius: 1,
     fontSize: '0.83rem',
     bgcolor: 'background.paper'
   },
@@ -68,7 +56,7 @@ const COMPACT_INPUT_SX = {
 };
 
 const COMPACT_SELECT_SX = {
-  borderRadius: 1.5,
+  borderRadius: 1,
   fontSize: '0.83rem',
   bgcolor: 'background.paper',
   '& .MuiSelect-select': {
@@ -77,11 +65,10 @@ const COMPACT_SELECT_SX = {
   }
 };
 
-// Azure DevOps style states
-const STATES = [
-  { value: 'new', label: 'New', dotColor: '#64748b' },
-  { value: 'active', label: 'Active', dotColor: '#0078d4' },
-  { value: 'closed', label: 'Closed', dotColor: '#107c10' }
+const COLUMNS = [
+  { value: 'new', label: 'New', dotColor: '#b2b2b2', cardBorder: '#009ccc' },
+  { value: 'active', label: 'Active', dotColor: '#0078d4', cardBorder: '#009ccc' },
+  { value: 'closed', label: 'Closed', dotColor: '#339933', cardBorder: '#009ccc' }
 ];
 
 const PRIORITY_OPTIONS = [
@@ -102,9 +89,9 @@ function getInitials(u) {
 }
 
 function formatDate(value) {
-  if (!value) return '—';
+  if (!value) return '';
   const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '';
   return d.toLocaleDateString('en-IN', {
     day: 'numeric',
     month: 'short',
@@ -121,13 +108,12 @@ function toDateInput(value) {
 }
 
 function getShortId(item) {
-  const dept = item?.department?.code || 'WI';
-  const tail = String(item?._id || '').slice(-4).toUpperCase();
-  return `${dept}-${tail || '0000'}`;
+  const tail = String(item?._id || '').slice(-3).toUpperCase();
+  return tail || '000';
 }
 
 function StateDot({ status, size = 8 }) {
-  const meta = STATES.find((s) => s.value === status) || STATES[0];
+  const meta = COLUMNS.find((c) => c.value === status) || COLUMNS[0];
   return (
     <Box
       component="span"
@@ -158,7 +144,6 @@ export default function WorkItems() {
     }
   }, [token]);
 
-  const [viewMode, setViewMode] = useState('list'); // 'list' | 'board'
   const [items, setItems] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -168,11 +153,11 @@ export default function WorkItems() {
 
   // Filters: default to user's own department
   const [deptFilter, setDeptFilter] = useState('my_dept');
-  const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [showSearch, setShowSearch] = useState(false);
 
   // Dialog states
-  const [dialog, setDialog] = useState({ open: false, mode: 'create', item: null });
+  const [dialog, setDialog] = useState({ open: false, mode: 'create', item: null, readOnly: false });
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -209,7 +194,6 @@ export default function WorkItems() {
     try {
       const params = new URLSearchParams();
       if (deptFilter) params.set('department', deptFilter);
-      if (statusFilter && statusFilter !== 'all') params.set('status', statusFilter);
       if (search.trim()) params.set('search', search.trim());
 
       const res = await fetch(`${API_CONFIG.baseURL}/work-items?${params.toString()}`, {
@@ -223,7 +207,7 @@ export default function WorkItems() {
     } finally {
       setLoading(false);
     }
-  }, [token, deptFilter, statusFilter, search]);
+  }, [token, deptFilter, search]);
 
   useEffect(() => {
     fetchDepartments();
@@ -251,10 +235,11 @@ export default function WorkItems() {
       status: defaultStatus,
       dueDate: ''
     });
-    setDialog({ open: true, mode: 'create', item: null });
+    setDialog({ open: true, mode: 'create', item: null, readOnly: false });
   };
 
-  const openEditDialog = (item) => {
+  const openCardDialog = (item) => {
+    const isOwner = String(item.owner?._id || item.owner) === currentUserId;
     setForm({
       title: item.title || '',
       description: item.description || '',
@@ -262,7 +247,7 @@ export default function WorkItems() {
       status: ['new', 'active', 'closed'].includes(item.status) ? item.status : 'new',
       dueDate: toDateInput(item.dueDate)
     });
-    setDialog({ open: true, mode: 'edit', item });
+    setDialog({ open: true, mode: 'edit', item, readOnly: !isOwner });
   };
 
   const submitForm = async () => {
@@ -296,35 +281,13 @@ export default function WorkItems() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || 'Failed to save work item');
 
-      setDialog({ open: false, mode: 'create', item: null });
+      setDialog({ open: false, mode: 'create', item: null, readOnly: false });
       notifySuccess(isCreate ? 'Work item created.' : 'Work item updated.');
       await fetchItems();
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleQuickStateChange = async (item, nextStatus) => {
-    if (!item?._id || item.status === nextStatus) return;
-    setError('');
-    try {
-      const res = await fetch(`${API_CONFIG.baseURL}/work-items/${item._id}`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ status: nextStatus })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || 'Failed to update state');
-
-      setItems((prev) => prev.map((it) => (it._id === item._id ? data : it)));
-      notifySuccess(`Moved to ${STATES.find((s) => s.value === nextStatus)?.label || nextStatus}.`);
-    } catch (err) {
-      setError(err.message);
     }
   };
 
@@ -341,6 +304,7 @@ export default function WorkItems() {
       if (!res.ok) throw new Error(data.message || 'Failed to delete work item');
 
       setDeleteDialog({ open: false, item: null });
+      setDialog({ open: false, mode: 'create', item: null, readOnly: false });
       notifySuccess('Work item deleted.');
       await fetchItems();
     } catch (err) {
@@ -350,157 +314,40 @@ export default function WorkItems() {
     }
   };
 
-  const getPriorityMeta = (priority) =>
-    PRIORITY_OPTIONS.find((p) => p.value === priority) || PRIORITY_OPTIONS[1];
-
-  const menuPaperProps = {
-    variant: 'outlined',
-    elevation: 0,
-    sx: { mt: 0.5, borderRadius: 2, maxHeight: 280, bgcolor: 'background.paper', borderColor: 'divider' }
-  };
+  const boardBg = isDark ? '#1b1d21' : '#f4f4f4';
+  const dividerColor = isDark ? alpha('#fff', 0.12) : '#e1e1e1';
+  const cardBg = isDark ? '#25282e' : '#ffffff';
+  const actionBtnBg = isDark ? '#2e3239' : '#eaeaea';
+  const actionBtnHover = isDark ? '#3a3f47' : '#dedede';
 
   return (
-    <Box sx={{ maxWidth: 1380, mx: 'auto', pb: 5, minWidth: 0 }}>
-      {/* DevOps-style Header */}
+    <Box sx={{ maxWidth: 1400, mx: 'auto', pb: 4, minWidth: 0 }}>
+      {/* Top Toolbar */}
       <Stack
         direction="row"
         justifyContent="space-between"
-        alignItems={{ xs: 'flex-start', sm: 'center' }}
+        alignItems="center"
         flexWrap="wrap"
         gap={1.5}
-        sx={{ mb: 2 }}
+        sx={{ mb: 1.5 }}
       >
-        <Stack direction="row" spacing={1.25} alignItems="center">
-          <Box
-            sx={{
-              width: 36,
-              height: 36,
-              borderRadius: 1.75,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              bgcolor: alpha('#0078d4', 0.12),
-              color: '#0078d4',
-              flexShrink: 0
-            }}
-          >
-            <AssignmentOutlined sx={{ fontSize: 20 }} />
-          </Box>
-          <Box>
-            <Typography sx={{ fontSize: '1.15rem', fontWeight: 700, lineHeight: 1.2 }}>
-              Work Items
-            </Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.76rem' }}>
-              {groupedByState.new.length} New • {groupedByState.active.length} Active • {groupedByState.closed.length} Closed
-            </Typography>
-          </Box>
-        </Stack>
+        <Typography sx={{ fontSize: '1.1rem', fontWeight: 700 }}>
+          Work Items
+        </Typography>
 
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-          <ToggleButtonGroup
-            size="small"
-            exclusive
-            value={viewMode}
-            onChange={(_, v) => v && setViewMode(v)}
-            sx={{
-              height: 34,
-              bgcolor: 'background.paper',
-              '& .MuiToggleButton-root': { px: 1.2, textTransform: 'none', fontSize: '0.76rem', fontWeight: 600 }
-            }}
-          >
-            <ToggleButton value="list">
-              <ViewListOutlined sx={{ fontSize: 16, mr: 0.5 }} /> List
-            </ToggleButton>
-            <ToggleButton value="board">
-              <ViewKanbanOutlined sx={{ fontSize: 16, mr: 0.5 }} /> Board
-            </ToggleButton>
-          </ToggleButtonGroup>
-
-          <Tooltip title="Refresh">
-            <span>
-              <IconButton
-                size="small"
-                onClick={fetchItems}
-                disabled={loading}
-                sx={{
-                  width: 34,
-                  height: 34,
-                  border: '1px solid',
-                  borderColor: 'divider',
-                  borderRadius: 1.5,
-                  bgcolor: 'background.paper'
-                }}
-              >
-                <Refresh sx={{ fontSize: 18 }} />
-              </IconButton>
-            </span>
-          </Tooltip>
-
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<Add sx={{ fontSize: '16px !important' }} />}
-            onClick={() => openCreateDialog('new')}
-            sx={{
-              minHeight: 34,
-              fontSize: '0.8rem',
-              fontWeight: 600,
-              borderRadius: 1.5,
-              textTransform: 'none',
-              bgcolor: '#0078d4',
-              '&:hover': { bgcolor: '#106ebe' }
-            }}
-          >
-            New Work Item
-          </Button>
-        </Stack>
-      </Stack>
-
-      {error && (
-        <Alert severity="error" sx={{ mb: 1.75, borderRadius: 2 }} onClose={() => setError('')}>
-          {error}
-        </Alert>
-      )}
-      {success && (
-        <Alert severity="success" sx={{ mb: 1.75, borderRadius: 2 }} onClose={() => setSuccess('')}>
-          {success}
-        </Alert>
-      )}
-
-      {/* Compact DevOps Filter Toolbar */}
-      <Paper
-        variant="outlined"
-        sx={{
-          p: 1.25,
-          mb: 2,
-          borderRadius: 2,
-          bgcolor: 'background.paper',
-          borderColor: 'divider'
-        }}
-      >
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.25} alignItems={{ md: 'center' }}>
-          <TextField
-            size="small"
-            placeholder="Filter by keyword..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Search sx={{ fontSize: 16, color: 'text.secondary' }} />
-                </InputAdornment>
-              )
-            }}
-            sx={{ flex: 1, ...COMPACT_INPUT_SX }}
-          />
-          <FormControl size="small" sx={{ minWidth: 195 }}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <FormControl size="small" sx={{ minWidth: 185 }}>
             <Select
               value={deptFilter}
               onChange={(e) => setDeptFilter(e.target.value)}
-              sx={COMPACT_SELECT_SX}
-              MenuProps={{ PaperProps: menuPaperProps }}
+              sx={{
+                borderRadius: 1,
+                fontSize: '0.8rem',
+                bgcolor: 'background.paper',
+                '& .MuiSelect-select': { py: 0.65 }
+              }}
             >
-              <MenuItem value="my_dept">My Department (Default)</MenuItem>
+              <MenuItem value="my_dept">My Department</MenuItem>
               <MenuItem value="mine">My Items</MenuItem>
               <MenuItem value="all">All Departments</MenuItem>
               {departments.map((d) => (
@@ -510,394 +357,298 @@ export default function WorkItems() {
               ))}
             </Select>
           </FormControl>
-          <FormControl size="small" sx={{ minWidth: 140 }}>
-            <Select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              sx={COMPACT_SELECT_SX}
-              MenuProps={{ PaperProps: menuPaperProps }}
-            >
-              <MenuItem value="all">All States</MenuItem>
-              {STATES.map((st) => (
-                <MenuItem key={st.value} value={st.value}>
-                  <Stack direction="row" spacing={0.85} alignItems="center">
-                    <StateDot status={st.value} />
-                    <span>{st.label}</span>
-                  </Stack>
-                </MenuItem>
-              ))}
-            </Select>
-          </FormControl>
-        </Stack>
-      </Paper>
 
-      {loading ? (
-        <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 1.5, py: 8 }}>
-          <CircularProgress size={22} />
-          <Typography sx={{ fontSize: '0.86rem', color: 'text.secondary' }}>
-            Loading work items...
-          </Typography>
-        </Box>
-      ) : viewMode === 'list' ? (
-        /* ---------- LIST VIEW (DevOps style table) ---------- */
-        <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden', borderColor: 'divider' }}>
-          {items.length === 0 ? (
-            <Box sx={{ py: 7, px: 3, textAlign: 'center' }}>
-              <AssignmentOutlined sx={{ fontSize: 38, color: 'text.disabled', mb: 1 }} />
-              <Typography sx={{ fontSize: '0.92rem', fontWeight: 600, mb: 0.4 }}>
-                No work items in this view
-              </Typography>
-              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1.5 }}>
-                Click &ldquo;New Work Item&rdquo; or switch the department filter.
-              </Typography>
-            </Box>
-          ) : (
-            <TableContainer sx={{ overflowX: 'auto' }}>
-              <Table size="small" sx={{ minWidth: 820 }}>
-                <TableHead>
-                  <TableRow sx={{ bgcolor: alpha(theme.palette.text.primary, isDark ? 0.04 : 0.025) }}>
-                    <TableCell sx={{ fontSize: '0.73rem', fontWeight: 700, width: 100 }}>ID</TableCell>
-                    <TableCell sx={{ fontSize: '0.73rem', fontWeight: 700 }}>Title</TableCell>
-                    <TableCell sx={{ fontSize: '0.73rem', fontWeight: 700, width: 170 }}>Assigned To</TableCell>
-                    <TableCell sx={{ fontSize: '0.73rem', fontWeight: 700, width: 130 }}>State</TableCell>
-                    <TableCell sx={{ fontSize: '0.73rem', fontWeight: 700, width: 95 }}>Dept</TableCell>
-                    <TableCell sx={{ fontSize: '0.73rem', fontWeight: 700, width: 95 }}>Priority</TableCell>
-                    <TableCell sx={{ fontSize: '0.73rem', fontWeight: 700, width: 115 }}>Due Date</TableCell>
-                    <TableCell align="right" sx={{ fontSize: '0.73rem', fontWeight: 700, width: 85 }}>Actions</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {items.map((item) => {
-                    const isOwner = String(item.owner?._id || item.owner) === currentUserId;
-                    const pMeta = getPriorityMeta(item.priority);
-                    const stateMeta = STATES.find((s) => s.value === item.status) || STATES[0];
-
-                    return (
-                      <TableRow key={item._id} hover>
-                        <TableCell sx={{ fontSize: '0.75rem', fontFamily: 'monospace', color: 'text.secondary' }}>
-                          {getShortId(item)}
-                        </TableCell>
-                        <TableCell sx={{ maxWidth: 340 }}>
-                          <Stack direction="row" spacing={0.75} alignItems="center">
-                            <AssignmentOutlined sx={{ fontSize: 15, color: '#0078d4', flexShrink: 0 }} />
-                            <Box sx={{ minWidth: 0 }}>
-                              <Typography
-                                sx={{
-                                  fontSize: '0.83rem',
-                                  fontWeight: 600,
-                                  cursor: isOwner ? 'pointer' : 'default',
-                                  '&:hover': isOwner ? { color: '#0078d4', textDecoration: 'underline' } : {}
-                                }}
-                                noWrap
-                                onClick={() => isOwner && openEditDialog(item)}
-                              >
-                                {item.title}
-                              </Typography>
-                              {item.description && (
-                                <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', fontSize: '0.7rem' }}>
-                                  {item.description}
-                                </Typography>
-                              )}
-                            </Box>
-                          </Stack>
-                        </TableCell>
-                        <TableCell>
-                          <Stack direction="row" spacing={0.75} alignItems="center">
-                            <Avatar
-                              sx={{
-                                width: 22,
-                                height: 22,
-                                fontSize: '0.62rem',
-                                fontWeight: 700,
-                                bgcolor: alpha('#0078d4', 0.14),
-                                color: '#0078d4'
-                              }}
-                            >
-                              {getInitials(item.owner)}
-                            </Avatar>
-                            <Typography sx={{ fontSize: '0.79rem' }} noWrap>
-                              {getFullName(item.owner)}
-                            </Typography>
-                          </Stack>
-                        </TableCell>
-                        <TableCell>
-                          {isOwner ? (
-                            <Select
-                              size="small"
-                              variant="standard"
-                              disableUnderline
-                              value={stateMeta.value}
-                              onChange={(e) => handleQuickStateChange(item, e.target.value)}
-                              sx={{ fontSize: '0.79rem', fontWeight: 600 }}
-                              MenuProps={{ PaperProps: menuPaperProps }}
-                            >
-                              {STATES.map((st) => (
-                                <MenuItem key={st.value} value={st.value} sx={{ fontSize: '0.8rem' }}>
-                                  <Stack direction="row" spacing={0.85} alignItems="center">
-                                    <StateDot status={st.value} />
-                                    <span>{st.label}</span>
-                                  </Stack>
-                                </MenuItem>
-                              ))}
-                            </Select>
-                          ) : (
-                            <Stack direction="row" spacing={0.75} alignItems="center">
-                              <StateDot status={stateMeta.value} />
-                              <Typography sx={{ fontSize: '0.79rem' }}>{stateMeta.label}</Typography>
-                            </Stack>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            label={item.department?.code || '—'}
-                            sx={{ height: 19, fontSize: '0.65rem', fontWeight: 600 }}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <Stack direction="row" spacing={0.4} alignItems="center">
-                            <FlagOutlined sx={{ fontSize: 13, color: pMeta.color }} />
-                            <Typography sx={{ fontSize: '0.76rem', color: pMeta.color, fontWeight: 600 }}>
-                              {pMeta.label}
-                            </Typography>
-                          </Stack>
-                        </TableCell>
-                        <TableCell sx={{ fontSize: '0.77rem', whiteSpace: 'nowrap', color: 'text.secondary' }}>
-                          {formatDate(item.dueDate)}
-                        </TableCell>
-                        <TableCell align="right">
-                          {isOwner ? (
-                            <Stack direction="row" spacing={0.25} justifyContent="flex-end">
-                              <Tooltip title="Edit">
-                                <IconButton size="small" onClick={() => openEditDialog(item)}>
-                                  <EditOutlined sx={{ fontSize: 15 }} />
-                                </IconButton>
-                              </Tooltip>
-                              <Tooltip title="Delete">
-                                <IconButton
-                                  size="small"
-                                  color="error"
-                                  onClick={() => setDeleteDialog({ open: true, item })}
-                                >
-                                  <DeleteOutline sx={{ fontSize: 15 }} />
-                                </IconButton>
-                              </Tooltip>
-                            </Stack>
-                          ) : (
-                            <Typography variant="caption" color="text.disabled">
-                              —
-                            </Typography>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </TableContainer>
-          )}
-        </Paper>
-      ) : (
-        /* ---------- BOARD VIEW (New / Active / Closed columns) ---------- */
-        <Box
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' },
-            gap: 1.75,
-            alignItems: 'start'
-          }}
-        >
-          {STATES.map((col) => {
-            const colItems = groupedByState[col.value] || [];
-            return (
-              <Paper
-                key={col.value}
-                variant="outlined"
+          <Tooltip title="Refresh">
+            <span>
+              <IconButton
+                size="small"
+                onClick={fetchItems}
+                disabled={loading}
                 sx={{
-                  borderRadius: 2,
+                  width: 32,
+                  height: 32,
+                  border: '1px solid',
                   borderColor: 'divider',
-                  bgcolor: alpha(theme.palette.text.primary, isDark ? 0.03 : 0.018),
-                  overflow: 'hidden'
+                  borderRadius: 1,
+                  bgcolor: 'background.paper'
                 }}
               >
-                {/* Column Header */}
-                <Box
-                  sx={{
-                    px: 1.5,
-                    py: 1.1,
-                    borderTop: `3px solid ${col.dotColor}`,
-                    borderBottom: '1px solid',
-                    borderBottomColor: 'divider',
-                    bgcolor: 'background.paper',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center'
-                  }}
-                >
-                  <Stack direction="row" spacing={0.85} alignItems="center">
-                    <StateDot status={col.value} size={9} />
-                    <Typography sx={{ fontSize: '0.86rem', fontWeight: 700 }}>{col.label}</Typography>
-                    <Chip
+                <Refresh sx={{ fontSize: 17 }} />
+              </IconButton>
+            </span>
+          </Tooltip>
+        </Stack>
+      </Stack>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 1.5, borderRadius: 1 }} onClose={() => setError('')}>
+          {error}
+        </Alert>
+      )}
+      {success && (
+        <Alert severity="success" sx={{ mb: 1.5, borderRadius: 1 }} onClose={() => setSuccess('')}>
+          {success}
+        </Alert>
+      )}
+
+      {/* Azure DevOps Style 3-Column Board */}
+      <Box
+        sx={{
+          border: '1px solid',
+          borderColor: dividerColor,
+          bgcolor: boardBg,
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' },
+          minHeight: 420
+        }}
+      >
+        {COLUMNS.map((col, colIdx) => {
+          const colItems = groupedByState[col.value] || [];
+
+          return (
+            <Box
+              key={col.value}
+              sx={{
+                borderRight: {
+                  xs: 'none',
+                  md: colIdx < COLUMNS.length - 1 ? `1px solid ${dividerColor}` : 'none'
+                },
+                borderBottom: {
+                  xs: colIdx < COLUMNS.length - 1 ? `1px solid ${dividerColor}` : 'none',
+                  md: 'none'
+                },
+                display: 'flex',
+                flexDirection: 'column',
+                minWidth: 0
+              }}
+            >
+              {/* Column Title Row */}
+              <Box
+                sx={{
+                  px: 1.5,
+                  py: 1,
+                  borderBottom: `1px solid ${dividerColor}`,
+                  bgcolor: isDark ? '#202226' : '#f8f8f8',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between'
+                }}
+              >
+                <Stack direction="row" spacing={0.85} alignItems="center">
+                  <Typography
+                    sx={{
+                      fontSize: '0.84rem',
+                      fontWeight: 600,
+                      color: isDark ? '#e5e7eb' : '#323130'
+                    }}
+                  >
+                    {col.label}
+                  </Typography>
+                  <Typography
+                    sx={{
+                      fontSize: '0.76rem',
+                      color: isDark ? '#9ca3af' : '#605e5c'
+                    }}
+                  >
+                    {colItems.length}
+                  </Typography>
+                </Stack>
+              </Box>
+
+              {/* "+ New item" + search button row in the "New" column (matches screenshot) */}
+              {col.value === 'new' && (
+                <Box sx={{ px: 1.25, pt: 1.25, pb: 0.5 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                    <Button
                       size="small"
-                      label={colItems.length}
-                      sx={{ height: 19, fontSize: '0.66rem', fontWeight: 700 }}
-                    />
+                      startIcon={<Add sx={{ fontSize: '16px !important', color: isDark ? '#d1d5db' : '#605e5c' }} />}
+                      onClick={() => openCreateDialog('new')}
+                      sx={{
+                        textTransform: 'none',
+                        fontSize: '0.82rem',
+                        fontWeight: 600,
+                        color: isDark ? '#f3f4f6' : '#201f1e',
+                        bgcolor: actionBtnBg,
+                        '&:hover': { bgcolor: actionBtnHover },
+                        borderRadius: '2px',
+                        px: 1.25,
+                        py: 0.45,
+                        minHeight: 30,
+                        boxShadow: 'none'
+                      }}
+                    >
+                      New item
+                    </Button>
+
+                    <Tooltip title="Search items">
+                      <IconButton
+                        size="small"
+                        onClick={() => setShowSearch((prev) => !prev)}
+                        sx={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: '2px',
+                          bgcolor: actionBtnBg,
+                          '&:hover': { bgcolor: actionBtnHover },
+                          color: isDark ? '#d1d5db' : '#605e5c'
+                        }}
+                      >
+                        <Search sx={{ fontSize: 16 }} />
+                      </IconButton>
+                    </Tooltip>
                   </Stack>
-                  <Tooltip title={`Add to ${col.label}`}>
-                    <IconButton size="small" onClick={() => openCreateDialog(col.value)}>
-                      <Add sx={{ fontSize: 16 }} />
-                    </IconButton>
-                  </Tooltip>
+
+                  {showSearch && (
+                    <TextField
+                      fullWidth
+                      size="small"
+                      autoFocus
+                      placeholder="Filter work items..."
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      InputProps={{
+                        startAdornment: (
+                          <InputAdornment position="start">
+                            <Search sx={{ fontSize: 15, color: 'text.secondary' }} />
+                          </InputAdornment>
+                        ),
+                        endAdornment: search ? (
+                          <InputAdornment position="end">
+                            <IconButton size="small" onClick={() => setSearch('')}>
+                              <Close sx={{ fontSize: 14 }} />
+                            </IconButton>
+                          </InputAdornment>
+                        ) : null
+                      }}
+                      sx={{ mt: 1, ...COMPACT_INPUT_SX }}
+                    />
+                  )}
                 </Box>
+              )}
 
-                {/* Column Cards */}
-                <Stack spacing={1.25} sx={{ p: 1.25, minHeight: 160 }}>
-                  {colItems.length === 0 ? (
-                    <Typography variant="caption" color="text.disabled" sx={{ textAlign: 'center', py: 3 }}>
-                      No {col.label.toLowerCase()} items
-                    </Typography>
-                  ) : (
-                    colItems.map((item) => {
-                      const isOwner = String(item.owner?._id || item.owner) === currentUserId;
-                      const pMeta = getPriorityMeta(item.priority);
+              {/* Column Cards */}
+              <Stack spacing={1.25} sx={{ p: 1.25, flex: 1 }}>
+                {loading && colIdx === 0 ? (
+                  <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+                    <CircularProgress size={20} />
+                  </Box>
+                ) : colItems.length === 0 ? null : (
+                  colItems.map((item) => {
+                    const colMeta = COLUMNS.find((c) => c.value === item.status) || COLUMNS[0];
+                    const due = formatDate(item.dueDate);
 
-                      return (
-                        <Paper
-                          key={item._id}
-                          variant="outlined"
-                          sx={{
-                            p: 1.35,
-                            borderRadius: 1.5,
-                            borderLeft: `4px solid ${col.dotColor}`,
-                            borderColor: 'divider',
-                            bgcolor: 'background.paper',
-                            '&:hover': { borderColor: col.dotColor }
-                          }}
-                        >
-                          <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={0.5} sx={{ mb: 0.6 }}>
-                            <Typography sx={{ fontSize: '0.69rem', fontFamily: 'monospace', color: 'text.secondary' }}>
-                              {getShortId(item)}
-                            </Typography>
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={item.department?.code || '—'}
-                              sx={{ height: 17, fontSize: '0.6rem', fontWeight: 600 }}
-                            />
-                          </Stack>
-
+                    return (
+                      <Paper
+                        key={item._id}
+                        onClick={() => openCardDialog(item)}
+                        sx={{
+                          p: 1.35,
+                          pl: 1.5,
+                          borderRadius: '3px',
+                          bgcolor: cardBg,
+                          border: `1px solid ${isDark ? '#3a3f47' : '#e6e6e6'}`,
+                          borderLeft: `4px solid ${colMeta.cardBorder}`,
+                          boxShadow: isDark
+                            ? '0 1px 3px rgba(0,0,0,0.35)'
+                            : '0 1px 2px rgba(0,0,0,0.08)',
+                          cursor: 'pointer',
+                          transition: 'box-shadow 0.15s ease',
+                          '&:hover': {
+                            boxShadow: isDark
+                              ? '0 3px 8px rgba(0,0,0,0.5)'
+                              : '0 3px 8px rgba(0,0,0,0.14)'
+                          }
+                        }}
+                      >
+                        {/* Line 1: Blue book icon + ID + Title */}
+                        <Stack direction="row" spacing={0.75} alignItems="flex-start" sx={{ mb: 1 }}>
+                          <MenuBookOutlined
+                            sx={{
+                              fontSize: 16,
+                              color: '#009ccc',
+                              mt: '2px',
+                              flexShrink: 0
+                            }}
+                          />
                           <Typography
                             sx={{
-                              fontSize: '0.84rem',
-                              fontWeight: 600,
+                              fontSize: '0.83rem',
                               lineHeight: 1.35,
-                              mb: item.description ? 0.5 : 1,
-                              cursor: isOwner ? 'pointer' : 'default'
+                              color: isDark ? '#f3f4f6' : '#201f1e',
+                              wordBreak: 'break-word'
                             }}
-                            onClick={() => isOwner && openEditDialog(item)}
                           >
+                            <Box
+                              component="span"
+                              sx={{ fontWeight: 700, mr: 0.75 }}
+                            >
+                              {getShortId(item)}
+                            </Box>
                             {item.title}
                           </Typography>
+                        </Stack>
 
-                          {item.description && (
+                        {/* Line 2: State dot + label (and subtle owner/dept/due meta) */}
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                          <Stack direction="row" spacing={0.75} alignItems="center">
+                            <StateDot status={item.status} size={8} />
                             <Typography
-                              variant="caption"
-                              color="text.secondary"
                               sx={{
-                                display: '-webkit-box',
-                                WebkitLineClamp: 2,
-                                WebkitBoxOrient: 'vertical',
-                                overflow: 'hidden',
-                                mb: 1
+                                fontSize: '0.78rem',
+                                color: isDark ? '#d1d5db' : '#323130'
                               }}
                             >
-                              {item.description}
+                              {colMeta.label}
                             </Typography>
-                          )}
+                          </Stack>
 
-                          <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} sx={{ mt: 0.5 }}>
-                            <Stack direction="row" spacing={0.65} alignItems="center" sx={{ minWidth: 0 }}>
+                          <Stack direction="row" spacing={0.65} alignItems="center">
+                            {due && (
+                              <Tooltip title={`Due ${due}`}>
+                                <CalendarTodayOutlined sx={{ fontSize: 12, color: 'text.secondary' }} />
+                              </Tooltip>
+                            )}
+                            {item.department?.code && (
+                              <Typography
+                                sx={{
+                                  fontSize: '0.66rem',
+                                  fontWeight: 600,
+                                  color: 'text.secondary'
+                                }}
+                              >
+                                {item.department.code}
+                              </Typography>
+                            )}
+                            <Tooltip title={getFullName(item.owner)}>
                               <Avatar
                                 sx={{
-                                  width: 21,
-                                  height: 21,
-                                  fontSize: '0.6rem',
+                                  width: 20,
+                                  height: 20,
+                                  fontSize: '0.58rem',
                                   fontWeight: 700,
-                                  bgcolor: alpha('#0078d4', 0.14),
+                                  bgcolor: alpha('#009ccc', 0.16),
                                   color: '#0078d4'
                                 }}
                               >
                                 {getInitials(item.owner)}
                               </Avatar>
-                              <Typography variant="caption" noWrap sx={{ fontSize: '0.73rem' }}>
-                                {getFullName(item.owner)}
-                              </Typography>
-                            </Stack>
-
-                            <Stack direction="row" spacing={0.5} alignItems="center">
-                              <FlagOutlined sx={{ fontSize: 13, color: pMeta.color }} />
-                              {item.dueDate && (
-                                <Stack direction="row" spacing={0.3} alignItems="center">
-                                  <CalendarTodayOutlined sx={{ fontSize: 11, color: 'text.secondary' }} />
-                                  <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.68rem' }}>
-                                    {formatDate(item.dueDate)}
-                                  </Typography>
-                                </Stack>
-                              )}
-                            </Stack>
+                            </Tooltip>
                           </Stack>
+                        </Stack>
+                      </Paper>
+                    );
+                  })
+                )}
+              </Stack>
+            </Box>
+          );
+        })}
+      </Box>
 
-                          {isOwner && (
-                            <Stack
-                              direction="row"
-                              justifyContent="space-between"
-                              alignItems="center"
-                              sx={{ mt: 1, pt: 0.85, borderTop: '1px solid', borderColor: 'divider' }}
-                            >
-                              <Select
-                                size="small"
-                                variant="standard"
-                                disableUnderline
-                                value={col.value}
-                                onChange={(e) => handleQuickStateChange(item, e.target.value)}
-                                sx={{ fontSize: '0.73rem', fontWeight: 600 }}
-                              >
-                                {STATES.map((st) => (
-                                  <MenuItem key={st.value} value={st.value} sx={{ fontSize: '0.76rem' }}>
-                                    Move to {st.label}
-                                  </MenuItem>
-                                ))}
-                              </Select>
-                              <Stack direction="row" spacing={0.25}>
-                                <IconButton size="small" onClick={() => openEditDialog(item)}>
-                                  <EditOutlined sx={{ fontSize: 14 }} />
-                                </IconButton>
-                                <IconButton
-                                  size="small"
-                                  color="error"
-                                  onClick={() => setDeleteDialog({ open: true, item })}
-                                >
-                                  <DeleteOutline sx={{ fontSize: 14 }} />
-                                </IconButton>
-                              </Stack>
-                            </Stack>
-                          )}
-                        </Paper>
-                      );
-                    })
-                  )}
-                </Stack>
-              </Paper>
-            );
-          })}
-        </Box>
-      )}
-
-      {/* Create / Edit Work Item Dialog */}
+      {/* Create / Edit / View Dialog */}
       <Dialog
         open={dialog.open}
-        onClose={() => !busy && setDialog({ open: false, mode: 'create', item: null })}
+        onClose={() => !busy && setDialog({ open: false, mode: 'create', item: null, readOnly: false })}
         maxWidth="xs"
         fullWidth
       >
@@ -913,58 +664,74 @@ export default function WorkItems() {
             alignItems: 'center'
           }}
         >
-          <Typography sx={{ fontSize: '0.96rem', fontWeight: 700 }}>
-            {dialog.mode === 'create' ? 'New Work Item' : `Edit ${getShortId(dialog.item)}`}
-          </Typography>
+          <Stack direction="row" spacing={0.85} alignItems="center">
+            <MenuBookOutlined sx={{ fontSize: 18, color: '#009ccc' }} />
+            <Typography sx={{ fontSize: '0.95rem', fontWeight: 700 }}>
+              {dialog.mode === 'create'
+                ? 'New work item'
+                : `${getShortId(dialog.item)} — ${dialog.readOnly ? 'View item' : 'Edit item'}`}
+            </Typography>
+          </Stack>
           <IconButton
             size="small"
-            onClick={() => setDialog({ open: false, mode: 'create', item: null })}
+            onClick={() => setDialog({ open: false, mode: 'create', item: null, readOnly: false })}
           >
             <Close sx={{ fontSize: 17 }} />
           </IconButton>
         </DialogTitle>
+
         <DialogContent sx={{ px: 2.5, pt: '20px !important', pb: 2 }}>
           <Stack spacing={1.35}>
+            {dialog.readOnly && (
+              <Alert severity="info" sx={{ py: 0.25, fontSize: '0.78rem' }}>
+                Owned by <strong>{getFullName(dialog.item?.owner)}</strong> ({dialog.item?.department?.name || '—'}). Read-only.
+              </Alert>
+            )}
+
             <Box>
               <Typography sx={FIELD_LABEL_SX}>Title *</Typography>
               <TextField
                 fullWidth
                 size="small"
-                autoFocus
-                placeholder="Enter title..."
+                disabled={dialog.readOnly}
+                autoFocus={dialog.mode === 'create'}
+                placeholder="Enter work item title..."
                 value={form.title}
                 onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
                 inputProps={{ maxLength: 140 }}
                 sx={COMPACT_INPUT_SX}
               />
             </Box>
+
             <Box>
               <Typography sx={FIELD_LABEL_SX}>Description</Typography>
               <TextField
                 fullWidth
                 size="small"
+                disabled={dialog.readOnly}
                 multiline
                 rows={3}
-                placeholder="Add details or acceptance notes..."
+                placeholder="Add details..."
                 value={form.description}
                 onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
                 sx={COMPACT_INPUT_SX}
               />
             </Box>
+
             <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.25 }}>
               <Box>
                 <Typography sx={FIELD_LABEL_SX}>State</Typography>
-                <FormControl fullWidth size="small">
+                <FormControl fullWidth size="small" disabled={dialog.readOnly}>
                   <Select
                     value={form.status}
                     onChange={(e) => setForm((p) => ({ ...p, status: e.target.value }))}
                     sx={COMPACT_SELECT_SX}
                   >
-                    {STATES.map((st) => (
-                      <MenuItem key={st.value} value={st.value}>
+                    {COLUMNS.map((c) => (
+                      <MenuItem key={c.value} value={c.value}>
                         <Stack direction="row" spacing={0.85} alignItems="center">
-                          <StateDot status={st.value} />
-                          <span>{st.label}</span>
+                          <StateDot status={c.value} />
+                          <span>{c.label}</span>
                         </Stack>
                       </MenuItem>
                     ))}
@@ -973,7 +740,7 @@ export default function WorkItems() {
               </Box>
               <Box>
                 <Typography sx={FIELD_LABEL_SX}>Priority</Typography>
-                <FormControl fullWidth size="small">
+                <FormControl fullWidth size="small" disabled={dialog.readOnly}>
                   <Select
                     value={form.priority}
                     onChange={(e) => setForm((p) => ({ ...p, priority: e.target.value }))}
@@ -981,18 +748,23 @@ export default function WorkItems() {
                   >
                     {PRIORITY_OPTIONS.map((opt) => (
                       <MenuItem key={opt.value} value={opt.value}>
-                        {opt.label}
+                        <Stack direction="row" spacing={0.65} alignItems="center">
+                          <FlagOutlined sx={{ fontSize: 13, color: opt.color }} />
+                          <span>{opt.label}</span>
+                        </Stack>
                       </MenuItem>
                     ))}
                   </Select>
                 </FormControl>
               </Box>
             </Box>
+
             <Box>
               <Typography sx={FIELD_LABEL_SX}>Due Date (optional)</Typography>
               <TextField
                 fullWidth
                 size="small"
+                disabled={dialog.readOnly}
                 type="date"
                 value={form.dueDate}
                 onChange={(e) => setForm((p) => ({ ...p, dueDate: e.target.value }))}
@@ -1001,23 +773,52 @@ export default function WorkItems() {
             </Box>
           </Stack>
         </DialogContent>
-        <DialogActions sx={{ px: 2.5, py: 1.35, borderTop: '1px solid', borderColor: 'divider' }}>
-          <Button
-            size="small"
-            variant="outlined"
-            onClick={() => setDialog({ open: false, mode: 'create', item: null })}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="small"
-            variant="contained"
-            disabled={busy || !form.title.trim()}
-            onClick={submitForm}
-            sx={{ bgcolor: '#0078d4', '&:hover': { bgcolor: '#106ebe' } }}
-          >
-            {busy ? 'Saving...' : dialog.mode === 'create' ? 'Save & Create' : 'Save Changes'}
-          </Button>
+
+        <DialogActions
+          sx={{
+            px: 2.5,
+            py: 1.35,
+            borderTop: '1px solid',
+            borderColor: 'divider',
+            justifyContent: dialog.mode === 'edit' && !dialog.readOnly ? 'space-between' : 'flex-end'
+          }}
+        >
+          {dialog.mode === 'edit' && !dialog.readOnly && (
+            <Button
+              size="small"
+              color="error"
+              startIcon={<DeleteOutline sx={{ fontSize: '16px !important' }} />}
+              onClick={() => setDeleteDialog({ open: true, item: dialog.item })}
+              sx={{ textTransform: 'none' }}
+            >
+              Delete
+            </Button>
+          )}
+          <Stack direction="row" spacing={1}>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => setDialog({ open: false, mode: 'create', item: null, readOnly: false })}
+              sx={{ textTransform: 'none' }}
+            >
+              {dialog.readOnly ? 'Close' : 'Cancel'}
+            </Button>
+            {!dialog.readOnly && (
+              <Button
+                size="small"
+                variant="contained"
+                disabled={busy || !form.title.trim()}
+                onClick={submitForm}
+                sx={{
+                  textTransform: 'none',
+                  bgcolor: '#0078d4',
+                  '&:hover': { bgcolor: '#106ebe' }
+                }}
+              >
+                {busy ? 'Saving...' : dialog.mode === 'create' ? 'Save & Create' : 'Save'}
+              </Button>
+            )}
+          </Stack>
         </DialogActions>
       </Dialog>
 

@@ -50,9 +50,9 @@ import { SEASON_THEMES, getSeasonByMonth } from '../utils/seasonTheme';
 const SHOW_TEST_ACCOUNTS_TOGGLE = true;
 
 const TEST_ACCOUNTS = [
-  { role: 'Admin', email: 'admin@college.edu' },
-  { role: 'HOD IT', email: 'it001@college.edu' },
-  { role: 'Faculty', email: 'it002@college.edu' }
+  { role: 'Admin', email: 'admin@bitsathy.ac.in' },
+  { role: 'HOD IT', email: ' dharnesh@bitsathy.ac.in' },
+  { role: 'Faculty', email: 'arun@bitsathy.ac.in' }
 ];
 
 const FIELD_LABEL_SX = {
@@ -122,7 +122,7 @@ export default function Login() {
   };
 
   const handleFillAccount = (email) => {
-    setData({ email, password: 'Password@123' });
+    setData({ email, password: 'bitsathy06' });
     if (error) setError('');
   };
 

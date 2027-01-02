@@ -7,8 +7,8 @@ const workItemSchema = new mongoose.Schema(
     description: { type: String, default: '', trim: true },
     status: {
       type: String,
-      enum: ['todo', 'in_progress', 'completed'],
-      default: 'todo'
+      enum: ['new', 'active', 'closed'],
+      default: 'new'
     },
     priority: {
       type: String,

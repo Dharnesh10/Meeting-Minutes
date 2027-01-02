@@ -7,9 +7,12 @@ const authMiddleware = require('../middleware/auth');
 const WorkItem = require('../models/WorkItem');
 const { User } = require('../models/user');
 
+const ALLOWED_STATUSES = ['new', 'active', 'closed'];
+const ALLOWED_PRIORITIES = ['low', 'medium', 'high'];
+
 router.use(authMiddleware);
 
-// GET /api/work-items?department=<id|all|mine>&status=<status>&search=<q>
+// GET /api/work-items?department=<id|all|mine|my_dept>&status=<status>&search=<q>
 router.get('/', async (req, res) => {
   try {
     const userId = req.user.id || req.user._id;
@@ -29,7 +32,7 @@ router.get('/', async (req, res) => {
       filter.department = department;
     }
 
-    if (status && status !== 'all') {
+    if (status && status !== 'all' && ALLOWED_STATUSES.includes(status)) {
       filter.status = status;
     }
 
@@ -65,15 +68,18 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ message: 'Title is required' });
     }
 
+    const validStatus = ALLOWED_STATUSES.includes(status) ? status : 'new';
+    const validPriority = ALLOWED_PRIORITIES.includes(priority) ? priority : 'medium';
+
     const item = await WorkItem.create({
       title: String(title).trim(),
       description: String(description || '').trim(),
-      priority: ['low', 'medium', 'high'].includes(priority) ? priority : 'medium',
-      status: ['todo', 'in_progress', 'completed'].includes(status) ? status : 'todo',
+      priority: validPriority,
+      status: validStatus,
       dueDate: dueDate ? new Date(dueDate) : null,
       owner: userId,
       department: currentUser.department,
-      completedAt: status === 'completed' ? new Date() : null
+      completedAt: validStatus === 'closed' ? new Date() : null
     });
 
     const populated = await WorkItem.findById(item._id)
@@ -92,6 +98,10 @@ router.post('/', async (req, res) => {
 router.patch('/:id', async (req, res) => {
   try {
     const userId = String(req.user.id || req.user._id);
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid work item ID' });
+    }
+
     const item = await WorkItem.findById(req.params.id);
     if (!item) return res.status(404).json({ message: 'Work item not found' });
 
@@ -102,11 +112,12 @@ router.patch('/:id', async (req, res) => {
     const { title, description, priority, status, dueDate } = req.body;
     if (typeof title === 'string' && title.trim()) item.title = title.trim();
     if (typeof description === 'string') item.description = description.trim();
-    if (['low', 'medium', 'high'].includes(priority)) item.priority = priority;
+    if (ALLOWED_PRIORITIES.includes(priority)) item.priority = priority;
     if (dueDate !== undefined) item.dueDate = dueDate ? new Date(dueDate) : null;
-    if (['todo', 'in_progress', 'completed'].includes(status)) {
+
+    if (ALLOWED_STATUSES.includes(status)) {
       item.status = status;
-      item.completedAt = status === 'completed' ? new Date() : null;
+      item.completedAt = status === 'closed' ? new Date() : null;
     }
 
     await item.save();
@@ -127,6 +138,10 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const userId = String(req.user.id || req.user._id);
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid work item ID' });
+    }
+
     const item = await WorkItem.findById(req.params.id);
     if (!item) return res.status(404).json({ message: 'Work item not found' });
 
